@@ -55,6 +55,9 @@ test('funded entries settle at 1.97x and 0x without using other player credits',
     await fixture();
   await arena.write.enter([1n, true, usd(30)], { account: alice.account });
   await arena.write.enter([1n, false, usd(10)], { account: bob.account });
+  const enteredRound = await arena.read.rounds([1n]);
+  assert.equal(enteredRound[8], usd(30));
+  assert.equal(enteredRound[9], usd(10));
   assert.equal(await arena.read.reserved(), usd(78.8));
   await testClient.setNextBlockTimestamp({ timestamp: BigInt(opensAt) });
   await arena.write.reportOpen([1n, 8400000n, BigInt(opensAt)], {
@@ -140,6 +143,7 @@ test('retreat uses a fresh operator mark and releases the unused payout reserve'
   const expected = await arena.read.previewRetreat([1n, alice.account.address]);
   assert.ok(expected > usd(29.1) && expected < usd(59.1));
   await arena.write.retreat([1n], { account: alice.account });
+  assert.equal((await arena.read.rounds([1n]))[8], 0n);
   const paid = (await arena.read.credits([alice.account.address])) - usd(70);
   assert.ok(paid >= expected && paid < usd(59.1));
   assert.equal(await arena.read.reserved(), 0n);

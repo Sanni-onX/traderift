@@ -12,20 +12,22 @@ The price-driven combat, casualty rules, entry window, and settlement math are u
 
 `/onchain` now has Monad testnet wallet connection, vault deposits and withdrawals, a one-hour capped session authorization, relayed one-tap Long/Short entries and retreats, and settlement claims. `contracts/TradeRiftArena.sol` escrows a test USD token, rejects entries after the 10-second lobby, reserves the full 1.97x liability for every entry, settles wins at 1.97x and exact draws at 0.97x, and permits full refunds if an opening or closing mark is missed. No NFT or round receipt is minted. Events provide the position record.
 
-The contract tests cover solvency, session replay and budget limits, entry cutoff, retreat, and missing-price refunds. The onchain page is separate from the existing paper battlefield. The battlefield is not yet driven by shared onchain positions, and its Coinbase display price is not the contract's settlement mark. The operator is a trusted party that posts Coinbase-derived price marks; this is a **testnet prototype**, not a decentralized oracle or a real-money deployment.
+The contract tests cover solvency, session replay and budget limits, entry cutoff, retreat, and missing-price refunds. The onchain page now renders its battlefield from contract round marks and committed long/short totals; casualties remain a client-side visual projection. The root paper arena is separate. The operator is a trusted party that posts Coinbase-derived price marks; this is a **testnet prototype**, not a decentralized oracle or a real-money deployment.
 
 ### Deploy on Monad testnet
 
-1. Set the variables in `.env.example` in your local environment. Keep all private keys server-side and out of Git. The deployer needs testnet MON for gas.
-2. Run `npm run contracts:build` and `npm run contracts:test`. If Hardhat cannot write its global cache in a restricted Windows shell, set `LOCALAPPDATA` to a writable folder for that command.
-3. Run `npm run contracts:deploy:testnet`. It deploys public-mint `MockUSD` test tokens and `TradeRiftArena`, then funds a 1,000 tUSD payout reserve. Record the printed addresses.
-4. Set `NEXT_PUBLIC_TRADERIFT_TOKEN`, `NEXT_PUBLIC_TRADERIFT_ARENA`, and `TRADERIFT_ARENA` to those addresses. Set `NEXT_PUBLIC_TRADERIFT_FAUCET=true` only with the public-mint test token.
-5. Fund the oracle and relayer wallets with testnet MON. Set `ORACLE_PRIVATE_KEY` and `TRADERIFT_RELAYER_KEY`. In the current deploy script, the deployer is also the initial oracle. If a separate oracle wallet is used, call `setOracle` from the owner wallet before starting it.
-6. Run `npm run contracts:operator` in a persistent process and `npm run dev` for the app. The operator creates BTC, ETH, and MON rounds, posts opening and live marks, and closes rounds. It must remain running; missed marks produce refundable rounds.
+1. Use a fresh wallet dedicated to Monad testnet. Never send its seed phrase or private key in chat or commit it. Add Monad testnet in the wallet and obtain test MON from the [official faucet](https://faucet.monad.xyz/). Keep separate, funded oracle and relayer wallets; those are hot wallets with no valuable assets.
+2. Run `npm ci`, `npm run contracts:build`, `npm run contracts:test`, and `npm run contracts:export`. If Hardhat cannot write its global cache in a restricted Windows shell, set `LOCALAPPDATA` to a writable folder for that command. The export regenerates the non-secret browser deployment bytecode after any contract change.
+3. Run `npm run dev` and open `http://localhost:5173/setup` (use the printed local port if different). Connect the owner wallet. The page is localhost-only and asks the wallet to sign each step: deploy public-mint `MockUSD`, deploy `TradeRiftArena`, and mint/transfer a 1,000 tUSD payout reserve. Confirm each address and transaction on the [testnet explorer](https://testnet.monadexplorer.com/). No key is entered into the page.
+4. In the same page, set the dedicated oracle wallet address. Copy the **public** environment values into local `.env` and the hosting environment. Restart/rebuild the app after changing public variables. Set `NEXT_PUBLIC_TRADERIFT_FAUCET=true` only for the public-mint test token.
+5. Store `ORACLE_PRIVATE_KEY` and `TRADERIFT_RELAYER_KEY` only in the operator and server's private environment or secrets manager, never in a public `NEXT_PUBLIC_` variable, repo, browser, or chat. Set `TRADERIFT_ARENA` to the deployed address. Fund both wallets with test MON. The owner wallet remains offline after setup.
+6. Run `npm run contracts:operator` in a persistent process and the app. The operator creates BTC, ETH, and MON rounds, posts opening and live marks, and closes rounds. It must remain running; missed marks produce refundable rounds. Test one full mint/deposit/entry/retreat/claim cycle before sharing the onchain page.
+
+The old `contracts:deploy:testnet` CLI remains available for automation but requires a local `DEPLOYER_PRIVATE_KEY`; the browser flow above is the recommended manual path. This is testnet-only, and `MockUSD` can be minted by anyone. Do not treat it as money.
 
 In `/onchain`, mint test tokens, deposit, authorize a limited session, then enter. The session key lives only in the current browser tab. Reloading requires a new authorization; the previous one can be revoked from the wallet. A direct wallet transaction is the fallback if no session is active. The relayer needs a funded testnet key and is intentionally limited to the two signed game actions.
 
-**Known gaps:** no deployed addresses or operator credentials are in this repo; the testnet UI cannot trade until those are supplied. The operator has no persistent recovery state across restarts. The trusted operator controls the onchain price marks. The 10-second deadline is enforced by the chain, so an entry submitted just before the cutoff can still miss it. The battle animation and simulated bot positions remain paper-only. A production release needs an independently verifiable settlement price, resilient operator service, shared onchain battle state, and a contract security review.
+**Known gaps:** no deployed addresses or operator credentials are in this repo; the testnet UI cannot trade until those are supplied. The operator has no persistent recovery state across restarts. The trusted operator controls the onchain price marks. The 10-second deadline is enforced by the chain, so an entry submitted just before the cutoff can still miss it. The onchain battle scene is an illustration of contract state, not contract combat logic or a shared multiplayer render. A production release needs an independently verifiable settlement price, resilient operator service, and a contract security review.
 
 ## Run
 
@@ -94,7 +96,7 @@ Verification is covered by 21 engine tests, TypeScript checking, production buil
 
 ## Next Integration
 
-Connect the battlefield to confirmed onchain positions and a shared round clock, replace the trusted testnet operator with a verifiable settlement source, harden the round service, and obtain a contract review. UI combat must remain a projection of contract state, never the source of trading outcomes.
+Deploy the testnet contracts, configure and run the operator and relayer, verify an end-to-end onchain round, replace the trusted testnet operator with a verifiable settlement source, harden the round service, and obtain a contract review. UI combat must remain a projection of contract state, never the source of trading outcomes.
 
 Research date: 2026-09-25. Rendering reference: https://threejs.org/docs/ . Hackathon research is in the parent folder.
 

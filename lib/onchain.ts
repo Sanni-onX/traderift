@@ -22,7 +22,7 @@ export const arenaAbi = parseAbi([
   'function credits(address) view returns (uint256)',
   'function nonces(address) view returns (uint256)',
   'function sessions(address) view returns (address key,uint128 maxPerRound,uint128 remaining,uint64 expiresAt)',
-  'function rounds(uint256) view returns (bytes32 market,uint64 opensAt,uint64 closesAt,uint128 openPrice,uint128 closePrice,uint128 markPrice,uint64 markAt,bool cancelled)',
+  'function rounds(uint256) view returns (bytes32 market,uint64 opensAt,uint64 closesAt,uint128 openPrice,uint128 closePrice,uint128 markPrice,uint64 markAt,bool cancelled,uint128 longMargin,uint128 shortMargin)',
   'function positions(uint256,address) view returns (uint128 margin,bool isLong,bool closed)',
   'function previewRetreat(uint256,address) view returns (uint256)',
   'function deposit(uint256)',

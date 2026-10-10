@@ -29,6 +29,7 @@ import {
 } from 'viem/accounts';
 import { monadTestnet } from 'viem/chains';
 import { formatPrice, isMarket } from '@/lib/markets';
+import OnchainArena from './arena-visual';
 import {
   arenaAbi,
   arenaAddress,
@@ -50,6 +51,8 @@ type ArenaRound = {
   markPrice: bigint;
   markAt: number;
   cancelled: boolean;
+  longMargin: bigint;
+  shortMargin: bigint;
 };
 
 declare global {
@@ -129,6 +132,8 @@ export default function OnchainPage() {
             markPrice: data[5],
             markAt: Number(data[6]),
             cancelled: data[7],
+            longMargin: data[8],
+            shortMargin: data[9],
           };
         }),
       );
@@ -433,6 +438,9 @@ export default function OnchainPage() {
             : 'Connect wallet'}
         </button>
       </header>
+      {onchainConfigured && current && (
+        <OnchainArena key={String(current.id)} round={current} now={now} decimals={decimals} />
+      )}
       <div className="chain-shell">
         <div className="chain-title">
           <div className="eyebrow">ONCHAIN ARENA</div>
@@ -609,6 +617,10 @@ export default function OnchainPage() {
                       <strong>
                         {mark(current.markPrice, current.market)}
                       </strong>
+                    </div>
+                    <div>
+                      <small>LONG / SHORT MARGIN</small>
+                      <strong>{size(current.longMargin)} / {size(current.shortMargin)}</strong>
                     </div>
                   </div>
                   <div className="chain-trade">

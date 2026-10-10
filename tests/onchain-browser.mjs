@@ -14,6 +14,11 @@ try {
     assert.deepEqual(errors, []);
     await page.getByRole('link', { name: 'Battlefield' }).click();
     await page.getByRole('heading', { name: /Battleground/ }).waitFor();
+    await page.goto('http://localhost:5174/setup', { waitUntil: 'domcontentloaded' });
+    await page.getByRole('heading', { name: 'Deploy the arena' }).waitFor();
+    await page.getByRole('button', { name: 'Connect Monad testnet' }).waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    assert.deepEqual(errors, []);
     await page.close();
   }
 } finally {

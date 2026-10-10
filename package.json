@@ -14,6 +14,7 @@
     "test": "node --experimental-strip-types --test tests/arena.test.ts tests/combat.test.ts tests/markets.test.ts",
     "test:browser": "node tests/browser.mjs",
     "contracts:build": "hardhat compile",
+    "contracts:export": "node scripts/export-deploy-artifacts.mjs",
     "contracts:test": "hardhat test nodejs",
     "contracts:deploy:testnet": "node scripts/deploy-testnet.mjs",
     "contracts:operator": "node scripts/run-operator.mjs",

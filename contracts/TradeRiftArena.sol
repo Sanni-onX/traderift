@@ -33,6 +33,8 @@ contract TradeRiftArena is ReentrancyGuard, EIP712 {
         uint128 markPrice;
         uint64 markAt;
         bool cancelled;
+        uint128 longMargin;
+        uint128 shortMargin;
     }
 
     struct Position {
@@ -136,7 +138,7 @@ contract TradeRiftArena is ReentrancyGuard, EIP712 {
         if (msg.sender != owner && msg.sender != oracle) revert Unauthorized();
         if (market == bytes32(0) || opensAt < block.timestamp + 10) revert InvalidInput();
         roundId = nextRoundId++;
-        rounds[roundId] = Round(market, opensAt, opensAt + 30, 0, 0, 0, 0, false);
+        rounds[roundId] = Round(market, opensAt, opensAt + 30, 0, 0, 0, 0, false, 0, 0);
         emit RoundCreated(roundId, market, opensAt, opensAt + 30);
     }
 
@@ -167,6 +169,8 @@ contract TradeRiftArena is ReentrancyGuard, EIP712 {
         credits[player] -= amount;
         totalCredits -= amount;
         reserved += liability;
+        if (isLong) round.longMargin += uint128(amount);
+        else round.shortMargin += uint128(amount);
         positions[roundId][player] = Position(uint128(amount), isLong, false);
         emit Entered(roundId, player, isLong, amount);
     }
@@ -265,6 +269,11 @@ contract TradeRiftArena is ReentrancyGuard, EIP712 {
     function _exit(uint256 roundId, address player, uint256 payout, bool early) private {
         Position storage position = positions[roundId][player];
         position.closed = true;
+        if (early) {
+            Round storage round = rounds[roundId];
+            if (position.isLong) round.longMargin -= position.margin;
+            else round.shortMargin -= position.margin;
+        }
         reserved -= uint256(position.margin) * WIN_BPS / BPS;
         credits[player] += payout;
         totalCredits += payout;
