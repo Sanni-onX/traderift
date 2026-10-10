@@ -23,7 +23,6 @@ const reserve = parseUnits('1000', 6);
 type Deployment = { token?: Address; arena?: Address; reserveFunded?: boolean };
 
 export default function SetupPage() {
-  const [local, setLocal] = useState(false);
   const [account, setAccount] = useState<Address>();
   const [balance, setBalance] = useState('0');
   const [deployment, setDeployment] = useState<Deployment>({});
@@ -32,7 +31,6 @@ export default function SetupPage() {
   const [status, setStatus] = useState('');
 
   useEffect(() => {
-    setLocal(['localhost', '127.0.0.1'].includes(window.location.hostname));
     try {
       setDeployment(JSON.parse(localStorage.getItem(storageKey) || '{}'));
     } catch {
@@ -163,10 +161,7 @@ export default function SetupPage() {
       </header>
       <div className="chain-shell">
         <div className="chain-title"><div className="eyebrow">MONAD TESTNET</div><h1>Deploy the arena</h1></div>
-        {!local ? (
-          <div className="chain-alert">Deployment is available only from a local browser at localhost. Run the project locally to set up contracts.</div>
-        ) : (
-          <>
+        <>
             <p>Use a dedicated testnet owner wallet. Every transaction is reviewed and signed in your wallet. No private key enters this app or repository.</p>
             <section className="chain-section">
               <div className="chain-section-head"><Wallet size={18} /><h2>Owner wallet</h2></div>
@@ -189,8 +184,7 @@ export default function SetupPage() {
             </section>
             {env && <section className="chain-section"><div className="chain-section-head"><h2>Public configuration</h2></div><pre className="setup-env">{env}</pre><button onClick={() => void navigator.clipboard.writeText(env)}><Copy size={15} /> Copy public values</button><p>Set the operator and relayer keys only in your private runtime environment. These addresses are public.</p></section>}
             {status && <div className="chain-alert" role="status">{status}</div>}
-          </>
-        )}
+        </>
       </div>
     </main>
   );
