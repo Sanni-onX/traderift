@@ -3,9 +3,72 @@ import { test } from 'node:test';
 import { network } from 'hardhat';
 import { pad, stringToHex, parseUnits } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
+import { OPERATOR_GAS } from '../lib/operator-timing.mjs';
 
 const usd = (n: number) => parseUnits(String(n), 6);
 const market = pad(stringToHex('BTC'), { size: 32 });
+
+test('operator gas ceilings cover opening, repeated marks, close and cancellation', async () => {
+  const { arena, oracle, publicClient, testClient, opensAt } = await fixture();
+  await testClient.setNextBlockTimestamp({ timestamp: BigInt(opensAt) });
+  const opening = await arena.write.reportOpen(
+    [1n, 8400000n, BigInt(opensAt)],
+    {
+      account: oracle.account,
+      gas: OPERATOR_GAS.reportOpen,
+    },
+  );
+  assert.equal(
+    (await publicClient.waitForTransactionReceipt({ hash: opening })).status,
+    'success',
+  );
+  for (const elapsed of [1, 2]) {
+    await testClient.setNextBlockTimestamp({
+      timestamp: BigInt(opensAt + elapsed),
+    });
+    const hash = await arena.write.reportMark(
+      [1n, 8400000n + BigInt(elapsed), BigInt(opensAt + elapsed)],
+      {
+        account: oracle.account,
+        gas: OPERATOR_GAS.reportMark,
+      },
+    );
+    assert.equal(
+      (await publicClient.waitForTransactionReceipt({ hash })).status,
+      'success',
+    );
+  }
+  await testClient.setNextBlockTimestamp({ timestamp: BigInt(opensAt + 30) });
+  const closing = await arena.write.reportClose(
+    [1n, 8400100n, BigInt(opensAt + 30)],
+    {
+      account: oracle.account,
+      gas: OPERATOR_GAS.reportClose,
+    },
+  );
+  assert.equal(
+    (await publicClient.waitForTransactionReceipt({ hash: closing })).status,
+    'success',
+  );
+  const next = BigInt(opensAt + 60);
+  const created = await arena.write.createRound([market, next], {
+    account: oracle.account,
+    gas: OPERATOR_GAS.createRound,
+  });
+  assert.equal(
+    (await publicClient.waitForTransactionReceipt({ hash: created })).status,
+    'success',
+  );
+  await testClient.setNextBlockTimestamp({ timestamp: next + 6n });
+  const cancelled = await arena.write.cancelUnpricedRound([2n], {
+    account: oracle.account,
+    gas: OPERATOR_GAS.cancelUnpricedRound,
+  });
+  assert.equal(
+    (await publicClient.waitForTransactionReceipt({ hash: cancelled })).status,
+    'success',
+  );
+});
 
 async function fixture() {
   const { viem } = await network.create();
