@@ -268,7 +268,14 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
       };
   const lastCounts = useRef(counts);
   const change = round.open > 0 ? (round.price / round.open - 1) * 100 : 0;
-  const chainValue = Number(round.settled ? chain.payout : chain.preview) / 1e6;
+  const chainValue =
+    Number(
+      chain.current && !chain.current.openPrice && !round.settled
+        ? (chain.position?.[0] ?? 0n)
+        : round.settled
+          ? chain.payout
+          : chain.preview,
+    ) / 1e6;
   const leaders = practice
     ? standings(round)
     : round.positions
@@ -324,6 +331,31 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
       ? cashoutValue(position, round.price, round.elapsed, round.duration)
       : 0;
   const creditedPositions = useRef(new Set<string>());
+  useEffect(() => {
+    if (practice || !chain.current) return;
+    if (chain.selected === undefined && !finished && !awaitingSettlement) {
+      chain.setSelected(chain.current.id);
+    } else if (
+      chain.selected === chain.current.id &&
+      finished &&
+      !position &&
+      (chain.current.cancelled ||
+        !winner ||
+        (winner === 'long' ? combat.shortAlive : combat.longAlive) === 0)
+    ) {
+      chain.setSelected(undefined);
+    }
+  }, [
+    practice,
+    chain.current?.id,
+    chain.selected,
+    finished,
+    awaitingSettlement,
+    !!position,
+    winner,
+    combat.longAlive,
+    combat.shortAlive,
+  ]);
   const validAmount =
     Number(amount) > 0 &&
     Number.isFinite(Number(amount)) &&
@@ -507,7 +539,7 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
     setNotice('Arena selected');
   }
   return (
-    <main data-game-ready={hydrated}>
+    <main data-game-ready={hydrated} data-round-id={round.id}>
       {practice && demo.ready && (showSignup || !demo.guest) && (
         <div className="guest-overlay">
           <form

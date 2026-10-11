@@ -35,6 +35,7 @@ try {
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
     let opens = Math.floor(Date.now() / 1000) + 60;
+    let nextOpens = opens + 40;
     let credit = 0n,
       balance = 100_000000n,
       held = [0n, false, false];
@@ -54,25 +55,40 @@ try {
       const call = decodeFunctionData({ abi, data });
       const args = call.args ?? [];
       const value = {
-        nextRoundId: 2n,
+        nextRoundId: close ? 3n : 2n,
         credits: credit,
         balanceOf: balance,
         sessions: session,
         nonces: nonce,
-        rounds: [
-          stringToHex('BTC', { size: 32 }),
-          BigInt(opens),
-          BigInt(opens + 30),
-          open,
-          close,
-          open ? 84001_00000000n : 0n,
-          BigInt(markAt),
-          false,
-          longMargin,
-          0n,
-        ],
-        positions: held,
-        previewRetreat: held[0] && !held[2] && open ? preview : 0n,
+        rounds:
+          args[0] === 2n
+            ? [
+                stringToHex('BTC', { size: 32 }),
+                BigInt(nextOpens),
+                BigInt(nextOpens + 30),
+                0n,
+                0n,
+                0n,
+                0n,
+                false,
+                0n,
+                0n,
+              ]
+            : [
+                stringToHex('BTC', { size: 32 }),
+                BigInt(opens),
+                BigInt(opens + 30),
+                open,
+                close,
+                open ? 84001_00000000n : 0n,
+                BigInt(markAt),
+                false,
+                longMargin,
+                0n,
+              ],
+        positions: args[0] === 2n ? [0n, false, false] : held,
+        previewRetreat:
+          args[0] === 2n ? 0n : held[0] && !held[2] && open ? preview : 0n,
         allowance: 0n,
       }[call.functionName];
       if (value === undefined)
@@ -274,12 +290,10 @@ try {
     await page.waitForFunction(
       () => Number(document.querySelector('canvas')?.dataset.longAlive) === 75,
     );
-    const fit = await page
-      .locator('.battle-stage')
-      .evaluate((stage) => ({
-        bottom: stage.getBoundingClientRect().bottom,
-        height: innerHeight,
-      }));
+    const fit = await page.locator('.battle-stage').evaluate((stage) => ({
+      bottom: stage.getBoundingClientRect().bottom,
+      height: innerHeight,
+    }));
     if (viewport.width > 700)
       assert.ok(
         fit.bottom <= fit.height + 1,
@@ -335,6 +349,19 @@ try {
       () => document.querySelector('.deploy-button')?.disabled === true,
     );
     opens = Math.floor(Date.now() / 1000) - 31;
+    nextOpens = Math.floor(Date.now() / 1000) + 45;
+    await page.evaluate(() => {
+      const previousCanvas = document.querySelector('canvas');
+      window.rotationAudit = [];
+      window.rotationObserver = new MutationObserver(() => {
+        if (document.querySelector('main')?.dataset.roundId === 'monad-2')
+          window.rotationAudit.push(Number(previousCanvas.dataset.shortAlive));
+      });
+      window.rotationObserver.observe(document.querySelector('main'), {
+        attributes: true,
+        attributeFilter: ['data-round-id'],
+      });
+    });
     close = 84010_00000000n;
     await page.getByRole('button', { name: 'CLAIM PAYOUT / REFUND' }).waitFor();
     await page.getByRole('button', { name: 'CLAIM PAYOUT / REFUND' }).click();
@@ -344,6 +371,17 @@ try {
         ?.textContent.includes('124.25'),
     );
     assert.equal(credit, 124_250000n, 'Full winning return is 1.97x');
+    await page.waitForFunction(
+      () => document.querySelector('main')?.dataset.roundId === 'monad-2',
+    );
+    const audit = await page.evaluate(() => {
+      window.rotationObserver.disconnect();
+      return window.rotationAudit;
+    });
+    assert.ok(
+      audit.length && audit.every((alive) => alive === 0),
+      'Claiming must not replace a battlefield before elimination',
+    );
     assert.equal(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
@@ -361,6 +399,7 @@ try {
         coinbaseStream: true,
         staleRetreatBlocked: true,
         claim: true,
+        eliminationBeforeRotation: true,
         canvasColors: colors,
       }),
     );

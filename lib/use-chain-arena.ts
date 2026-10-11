@@ -496,7 +496,6 @@ export function useChainArena(enabled: boolean, market: Market) {
       await send(arenaAddress!, arenaAbi, 'cancelUnpricedRound', [round.id]);
     }
     await send(arenaAddress!, arenaAbi, 'claim', [round.id]);
-    if (selected === round.id) setSelected(undefined);
   }
   const pending = rounds.filter((r) => {
     const p = positions[String(r.id)];
@@ -533,6 +532,7 @@ export function useChainArena(enabled: boolean, market: Market) {
     pending,
     positions,
     setSelected,
+    selected,
     preview: current ? (previews[String(current.id)] ?? 0n) : 0n,
     payout: current && position ? claimValue(current, position) : 0n,
     mint: () =>
