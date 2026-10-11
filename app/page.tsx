@@ -26,6 +26,14 @@ import Battlefield from './battlefield';
 import { MARKETS, freshQuote, formatPrice, type Market } from '@/lib/markets';
 import { useMarkets } from '@/lib/use-markets';
 import { useDemo } from '@/lib/use-demo';
+import { useChainArena } from '@/lib/use-chain-arena';
+import {
+  marketBias,
+  neutralBias,
+  projectBattle,
+  type Bias,
+} from '@/lib/chain-battle';
+import { WalletPanel } from './wallet-panel';
 import { EMPTY_STATS, type CombatStats } from '@/lib/combat';
 import {
   advance,
@@ -85,10 +93,53 @@ function AnimatedPrice({ value, market }: { value: number; market: Market }) {
 }
 
 export default function Home() {
-  const [round, setRound] = useState<Round>(() =>
+  return <BattlefieldGame practice={false} />;
+}
+
+export function BattlefieldGame({ practice }: { practice: boolean }) {
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
+  const [paperRound, setRound] = useState<Round>(() =>
     createRound(ROUND_SECONDS, 1, 'BTC', 'live'),
   );
   const { quotes, now } = useMarkets();
+  const [market, setMarket] = useState<Market>('BTC');
+  const chain = useChainArena(!practice, market);
+  const round = practice
+    ? paperRound
+    : projectBattle(
+        chain.current,
+        market,
+        chain.now,
+        quotes[market]?.price ?? 0,
+        chain.position,
+      );
+  const [walletOpen, setWalletOpen] = useState(false);
+  const tape = useRef<Partial<Record<Market, { at: number; price: number }[]>>>(
+    {},
+  );
+  const biases = useRef(new Map<string, Bias>());
+  useEffect(() => {
+    for (const pair of MARKETS) {
+      const quote = quotes[pair];
+      if (!freshQuote(quote, Date.now())) continue;
+      const samples = tape.current[pair] ?? [];
+      if (samples[samples.length - 1]?.at !== quote.tradeAt)
+        samples.push({ at: quote.tradeAt, price: quote.price });
+      tape.current[pair] = samples
+        .filter((s) => s.at >= Date.now() - 60000)
+        .slice(-600);
+    }
+  }, [quotes]);
+  let bias = biases.current.get(round.id) ?? neutralBias;
+  if (!practice && (round.phase === 'lobby' || !biases.current.has(round.id))) {
+    bias = marketBias(
+      (tape.current[market] ?? [])
+        .filter((s) => s.at < round.entryDeadline)
+        .map((s) => s.price),
+    );
+    biases.current.set(round.id, bias);
+  }
   const quoteRef = useRef(quotes);
   quoteRef.current = quotes;
   const [combat, setCombat] = useState<CombatStats>(EMPTY_STATS);
@@ -96,10 +147,24 @@ export default function Home() {
   const quoteFresh = freshQuote(quote, now);
   const live = round.mode === 'live';
   const lobby = round.phase === 'lobby';
-  const entryOpen = lobby && (now || Date.now()) < round.entryDeadline;
-  const tradeReady = lobby
-    ? entryOpen
-    : !live || (quoteFresh && round.open > 0);
+  const entryOpen =
+    lobby &&
+    (now || Date.now()) < round.entryDeadline &&
+    (practice ||
+      (!!chain.current &&
+        !chain.current.cancelled &&
+        !chain.stale &&
+        !chain.error));
+  const tradeReady = !practice
+    ? !!chain.current &&
+      !chain.stale &&
+      !chain.error &&
+      (lobby
+        ? entryOpen
+        : round.open > 0 && chain.now - chain.current.markAt <= 2)
+    : lobby
+      ? entryOpen
+      : !live || (quoteFresh && round.open > 0);
   const [side, setSide] = useState<Side>('long');
   const [amount, setAmount] = useState('25');
   const [bankroll, setBankroll] = useState(250);
@@ -112,12 +177,14 @@ export default function Home() {
   const [history, setHistory] = useState<Round[]>([]);
   const [notice, setNotice] = useState('');
   const [boardTab, setBoardTab] = useState<'all' | Side>('all');
-  const [boardView, setBoardView] = useState<'friends' | 'round'>('friends');
+  const [boardView, setBoardView] = useState<'friends' | 'round'>(
+    practice ? 'friends' : 'round',
+  );
   const [name, setName] = useState('');
   const [signupError, setSignupError] = useState('');
   const [joining, setJoining] = useState(false);
   const [showSignup, setShowSignup] = useState(false);
-  const demo = useDemo(round);
+  const demo = useDemo(round, practice);
   const audio = useRef<AudioContext | null>(null);
   const arenaRef = useRef<HTMLDivElement>(null);
   const lastFinished = useRef('');
@@ -136,7 +203,7 @@ export default function Home() {
         };
       }
     ).modelContext;
-    if (!context?.registerTool) return;
+    if (!context?.registerTool || !practice) return;
     const lifecycle = new AbortController();
     const tool = {
       name: 'get_battle_state',
@@ -190,18 +257,40 @@ export default function Home() {
     }
     return () => lifecycle.abort();
   }, []);
-  const counts = totals(round);
+  const counts = practice
+    ? totals(round)
+    : {
+        long:
+          bias.long + Math.floor(Number(chain.current?.longMargin ?? 0n) / 1e6),
+        short:
+          bias.short +
+          Math.floor(Number(chain.current?.shortMargin ?? 0n) / 1e6),
+      };
   const lastCounts = useRef(counts);
   const change = round.open > 0 ? (round.price / round.open - 1) * 100 : 0;
-  const leaders = standings(round);
+  const chainValue = Number(round.settled ? chain.payout : chain.preview) / 1e6;
+  const leaders = practice
+    ? standings(round)
+    : round.positions
+        .map((p) => ({
+          ...p,
+          name: chain.address
+            ? `${chain.address.slice(0, 6)}...${chain.address.slice(-4)}`
+            : 'Your wallet',
+          value: lobby ? p.size : chainValue,
+          pnl: lobby ? 0 : chainValue - p.size,
+        }))
+        .filter((p) => !p.closed);
   const mine = leaders.find((p) => p.id === 'you');
   const position = round.positions.find((p) => p.id === 'you' && !p.closed);
   const finished = round.settled;
-  const resolving = round.phase === 'resolving';
+  const resolving = practice
+    ? round.phase === 'resolving'
+    : round.settled && !chain.current?.cancelled;
   const breakRemaining = Math.max(
     0,
     Math.min(
-      BREAK_SECONDS,
+      practice ? BREAK_SECONDS : Number.POSITIVE_INFINITY,
       Math.ceil((round.entryDeadline - (now || Date.now())) / 1000),
     ),
   );
@@ -211,23 +300,37 @@ export default function Home() {
   }
   const visualCounts = resolving || finished ? lastCounts.current : counts;
   const winner: Side | null =
-    change === 0 ? null : change > 0 ? 'long' : 'short';
-  const cash = Math.max(0, bankroll - (position?.size ?? 0));
-  const equity = bankroll + (position ? (mine?.pnl ?? 0) : 0);
-  const positionRoi = position
-    ? positionReturn(position, round.price, round.elapsed, round.duration)
-    : 0;
-  const liveCashout = position
-    ? cashoutValue(position, round.price, round.elapsed, round.duration)
-    : 0;
+    change === 0 || (!practice && chain.current?.cancelled)
+      ? null
+      : change > 0
+        ? 'long'
+        : 'short';
+  const cash = practice
+    ? Math.max(0, bankroll - (position?.size ?? 0))
+    : Number(chain.credits) / 1e6;
+  const equity = practice
+    ? bankroll + (position ? (mine?.pnl ?? 0) : 0)
+    : cash + (position ? (lobby ? position.size : chainValue) : 0);
+  const positionRoi = !practice
+    ? position?.size
+      ? (chainValue / position.size - 1) * 100
+      : 0
+    : position
+      ? positionReturn(position, round.price, round.elapsed, round.duration)
+      : 0;
+  const liveCashout = !practice
+    ? chainValue
+    : position
+      ? cashoutValue(position, round.price, round.elapsed, round.duration)
+      : 0;
   const creditedPositions = useRef(new Set<string>());
   const validAmount =
     Number(amount) > 0 &&
     Number.isFinite(Number(amount)) &&
-    Number(amount) <= Math.min(250, cash) &&
+    Number(amount) <= (practice ? Math.min(250, cash) : cash) &&
     Number.isInteger(Number(amount));
   useEffect(() => {
-    if ((!live && paused) || finished) return;
+    if (!practice || (!live && paused) || finished) return;
     let last = performance.now();
     const id = window.setInterval(() => {
       const now = performance.now();
@@ -248,13 +351,13 @@ export default function Home() {
       );
     }, 100);
     return () => clearInterval(id);
-  }, [paused, finished, scenario, live, round.id]);
+  }, [practice, paused, finished, scenario, live, round.id]);
   useEffect(() => {
-    if (!live || !quote) return;
+    if (!practice || !live || !quote) return;
     setRound((r) => applyLiveQuote(r, quote, Date.now()));
-  }, [live, quote]);
+  }, [practice, live, quote]);
   useEffect(() => {
-    if (!resolving) return;
+    if (!practice || !resolving) return;
     if (!winner) {
       const timer = setTimeout(() => setRound((r) => finishRound(r)), 900);
       return () => clearTimeout(timer);
@@ -263,15 +366,16 @@ export default function Home() {
     if (loserAlive > 0) return;
     const timer = setTimeout(() => setRound((r) => finishRound(r)), 900);
     return () => clearTimeout(timer);
-  }, [resolving, winner, combat.longAlive, combat.shortAlive]);
+  }, [practice, resolving, winner, combat.longAlive, combat.shortAlive]);
   useEffect(() => {
     const closed = round.positions.find((p) => p.id === 'you' && p.closed);
+    if (!practice) return;
     if (!closed || creditedPositions.current.has(round.id)) return;
     creditedPositions.current.add(round.id);
     setBankroll((value) => Math.max(0, value + (closed.realized ?? 0)));
   }, [round]);
   useEffect(() => {
-    if (finished && lastFinished.current !== round.id) {
+    if (practice && finished && lastFinished.current !== round.id) {
       lastFinished.current = round.id;
       setHistory((h) => [round, ...h].slice(0, 10));
       setRound(
@@ -323,7 +427,18 @@ export default function Home() {
     oscillator.stop(audio.current.currentTime + 0.3);
   }
   function enter() {
-    if (!demo.guest) { setShowSignup(true); return; }
+    if (!practice) {
+      if (!chain.address) {
+        setWalletOpen(true);
+        return;
+      }
+      void chain.run('Deployment', () => chain.trade('enter', side, amount));
+      return;
+    }
+    if (!demo.guest) {
+      setShowSignup(true);
+      return;
+    }
     if (
       !validAmount ||
       !entryOpen ||
@@ -338,6 +453,16 @@ export default function Home() {
     setNotice(`${amount} Corsairs deployed to the ${side} side`);
   }
   function exitPosition() {
+    if (!practice) {
+      if (
+        chain.current &&
+        (finished || chain.pending.some((r) => r.id === chain.current?.id))
+      )
+        void chain.run('Payout claim', () => chain.claim(chain.current!));
+      else
+        void chain.run('Retreat', () => chain.trade('retreat', side, amount));
+      return;
+    }
     if (!tradeReady || awaitingSettlement) return;
     setRound((r) => {
       if (
@@ -364,6 +489,13 @@ export default function Home() {
     market: Market = round.market,
     mode: Round['mode'] = round.mode,
   ) {
+    if (!practice) {
+      if (position && !finished) return;
+      setMarket(market);
+      chain.setSelected(undefined);
+      setCombat(EMPTY_STATS);
+      return;
+    }
     if (!entryOpen || position) return;
     setRound({
       ...createRound(ROUND_SECONDS, round.number, market, mode),
@@ -375,30 +507,60 @@ export default function Home() {
     setNotice('Arena selected');
   }
   return (
-    <main>
-      {demo.ready && (showSignup || !demo.guest) && (
+    <main data-game-ready={hydrated}>
+      {practice && demo.ready && (showSignup || !demo.guest) && (
         <div className="guest-overlay">
-          <form className="guest-panel" onSubmit={async (event) => {
-            event.preventDefault();
-            setJoining(true);
-            setSignupError('');
-            try {
-              await demo.signup(name);
-              setShowSignup(false);
-              setRound(createRound(ROUND_SECONDS, 1, round.market, round.mode));
-            } catch (error) { setSignupError(error instanceof Error ? error.message : 'Could not join.'); }
-            finally { setJoining(false); }
-          }}>
+          <form
+            className="guest-panel"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              setJoining(true);
+              setSignupError('');
+              try {
+                await demo.signup(name);
+                setShowSignup(false);
+                setRound(
+                  createRound(ROUND_SECONDS, 1, round.market, round.mode),
+                );
+              } catch (error) {
+                setSignupError(
+                  error instanceof Error ? error.message : 'Could not join.',
+                );
+              } finally {
+                setJoining(false);
+              }
+            }}
+          >
             <Swords size={25} />
             <h2>Enter the battleground</h2>
-            <p>Pick a username to appear on the live friends leaderboard. No wallet or password needed for this paper-trading demo.</p>
+            <p>
+              Pick a username to appear on the live friends leaderboard. No
+              wallet or password needed for this paper-trading demo.
+            </p>
             <label htmlFor="guest-name">Username</label>
-            <input id="guest-name" value={name} onChange={(event) => setName(event.target.value)}
-              autoComplete="nickname" maxLength={18} pattern="[A-Za-z0-9_]{3,18}"
-              placeholder="Your commander name" required autoFocus />
-            {signupError && <span className="guest-error" role="alert">{signupError}</span>}
-            <button className="guest-join" disabled={joining}>{joining ? 'Joining...' : 'Join battle'}</button>
-            <small>Scores are shared demo results reported by each browser, not verified trades.</small>
+            <input
+              id="guest-name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              autoComplete="nickname"
+              maxLength={18}
+              pattern="[A-Za-z0-9_]{3,18}"
+              placeholder="Your commander name"
+              required
+              autoFocus
+            />
+            {signupError && (
+              <span className="guest-error" role="alert">
+                {signupError}
+              </span>
+            )}
+            <button className="guest-join" disabled={joining}>
+              {joining ? 'Joining...' : 'Join battle'}
+            </button>
+            <small>
+              Scores are shared demo results reported by each browser, not
+              verified trades.
+            </small>
           </form>
         </div>
       )}
@@ -428,13 +590,13 @@ export default function Home() {
             <Trophy size={15} /> Leaderboard
           </button>
           <button onClick={() => setModal('history')}>Battle history</button>
-          <a className="chain-nav" href="/onchain">
-            <Wallet size={15} /> Monad testnet
+          <a className="chain-nav" href={practice ? '/' : '/practice'}>
+            <Wallet size={15} /> {practice ? 'Monad game' : 'Practice'}
           </a>
         </nav>
         <div className="account">
           <span className="demo-tag">
-            <span /> PAPER TRADING
+            <span /> {practice ? 'PAPER TRADING' : 'MONAD TESTNET'}
           </span>
           <span className="balance">
             {money(equity)} <small>equity</small>
@@ -447,8 +609,28 @@ export default function Home() {
           >
             <Trophy size={16} />
           </button>
-          <button className="avatar guest-avatar" title={demo.guest ? `Playing as ${demo.guest.username}` : 'Join demo'}
-            onClick={() => setShowSignup(true)}>{demo.guest?.username.slice(0, 1).toUpperCase() ?? 'Y'}</button>
+          {practice ? (
+            <button
+              className="avatar guest-avatar"
+              title={
+                demo.guest ? `Playing as ${demo.guest.username}` : 'Join demo'
+              }
+              onClick={() => setShowSignup(true)}
+            >
+              {demo.guest?.username.slice(0, 1).toUpperCase() ?? 'Y'}
+            </button>
+          ) : (
+            <button
+              className="battle-wallet"
+              disabled={!hydrated}
+              onClick={() => setWalletOpen(true)}
+            >
+              <Wallet size={15} />
+              {chain.address
+                ? `${chain.address.slice(0, 6)}...${chain.address.slice(-4)}`
+                : 'Connect wallet'}
+            </button>
+          )}
         </div>
       </header>
       <section className="arena-title">
@@ -459,9 +641,17 @@ export default function Home() {
           </h1>
         </div>
         <div className="match-info">
+          <div className="battle-mode" role="group" aria-label="Game mode">
+            <a href="/" aria-current={!practice ? 'page' : undefined}>
+              <Swords size={13} /> Monad
+            </a>
+            <a href="/practice" aria-current={practice ? 'page' : undefined}>
+              <Flag size={13} /> Practice
+            </a>
+          </div>
           <span>
             <Users size={14} /> {new Set(round.positions.map((p) => p.id)).size}{' '}
-            commanders
+            {practice ? 'commanders' : 'connected commander'}
           </span>
           <span className="status-dot">
             {awaitingSettlement
@@ -470,17 +660,23 @@ export default function Home() {
                   ? 'LAST ARMY STANDING'
                   : 'STALEMATE'
                 : 'AWAITING LIVE CLOSE'
-              : lobby
-                ? entryOpen
-                  ? 'DEPLOYMENT OPEN'
-                  : 'WAITING FOR OPENING MARK'
-                : !tradeReady
-                  ? 'CONNECTING PRICE FEED'
-                  : finished
-                    ? 'BATTLE ENDED'
-                    : paused
-                      ? 'PAUSED'
-                      : 'BATTLE IN PROGRESS'}
+              : !practice && !chain.current
+                ? 'WAITING FOR OPERATOR'
+                : lobby
+                  ? entryOpen
+                    ? 'DEPLOYMENT OPEN'
+                    : 'WAITING FOR OPENING MARK'
+                  : !tradeReady
+                    ? practice
+                      ? 'CONNECTING PRICE FEED'
+                      : chain.stale
+                        ? 'MONAD RECONNECTING'
+                        : 'WAITING FOR OPERATOR MARK'
+                    : finished
+                      ? 'BATTLE ENDED'
+                      : paused
+                        ? 'PAUSED'
+                        : 'BATTLE IN PROGRESS'}
           </span>
         </div>
       </section>
@@ -494,7 +690,9 @@ export default function Home() {
             <button
               key={m}
               aria-pressed={round.market === m}
-              disabled={!!position || !entryOpen}
+              disabled={
+                practice ? !!position || !entryOpen : !!position && !finished
+              }
               onClick={() => restart(m)}
               className={round.market === m ? 'active' : ''}
             >
@@ -513,8 +711,8 @@ export default function Home() {
           className={`feed-status ${quoteFresh ? 'connected' : ''}`}
           title={
             quote
-              ? `Coinbase ${quote.priceKind === 'last' ? 'last trade' : 'price'} #${quote.blockNumber.toLocaleString()}. Orders use simulated funds.`
-              : 'Connecting to Coinbase. Orders use simulated funds.'
+              ? `Coinbase ${quote.priceKind === 'last' ? 'last trade' : 'price'} #${quote.blockNumber.toLocaleString()}. ${practice ? 'Simulated funds.' : 'Monad operator marks determine payouts.'}`
+              : 'Connecting to Coinbase.'
           }
         >
           <i />
@@ -545,7 +743,9 @@ export default function Home() {
             shorts={visualCounts.short}
             change={change}
             momentum={round.momentum}
-            paused={(!live && paused) || (!lobby && live && !quoteFresh)}
+            paused={
+              (!live && paused) || (!lobby && live && !quoteFresh && !finished)
+            }
             resolving={resolving}
             winner={winner}
             cameraMode={camera}
@@ -730,7 +930,12 @@ export default function Home() {
               </span>
             </div>
             <span className="opening">
-              Round open <b>{formatPrice(round.open, round.market)}</b>
+              Round open{' '}
+              <b>
+                {round.open > 0
+                  ? formatPrice(round.open, round.market)
+                  : 'Pending'}
+              </b>
             </span>
           </div>
         </section>
@@ -742,6 +947,26 @@ export default function Home() {
             <span className="panel-number">01</span>
           </div>
           <div className="command-body">
+            {!practice && (
+              <div className="chain-battle-status" role="status">
+                <span>
+                  <Shield size={14} />{' '}
+                  {chain.sessionReady ? 'ONE-TAP SESSION' : 'WALLET SIGNING'}
+                </span>
+                <strong>{money(cash)} tUSD available</strong>
+                <button onClick={() => setWalletOpen(true)}>
+                  Manage funds & session
+                </button>
+                <small>
+                  {chain.error ||
+                    chain.busy ||
+                    chain.message ||
+                    (!chain.current
+                      ? 'Waiting for scheduled Monad rounds'
+                      : `Round #${chain.current.id} / baseline ${bias.long} long : ${bias.short} short`)}
+                </small>
+              </div>
+            )}
             <div className="eyebrow">
               {position
                 ? lobby
@@ -776,22 +1001,24 @@ export default function Home() {
               </button>
             </div>
             <label className="field-label" htmlFor="amount">
-              Deployment <span>1 USD = 1 soldier</span>
+              Deployment <span>1 {practice ? 'USD' : 'tUSD'} = 1 soldier</span>
             </label>
             <div className="amount-field">
               <span>$</span>
               <input
                 id="amount"
-                aria-label="Deployment amount in demo USD"
+                aria-label={
+                  practice ? 'Deployment amount in demo USD' : 'Stake in tUSD'
+                }
                 type="number"
                 min="1"
-                max={Math.floor(Math.min(250, cash))}
+                max={Math.floor(practice ? Math.min(250, cash) : cash)}
                 step="1"
                 value={amount}
                 disabled={!!position || !entryOpen}
                 onChange={(e) => setAmount(e.target.value)}
               />
-              <span>USD</span>
+              <span>{practice ? 'USD' : 'tUSD'}</span>
             </div>
             <div className="presets">
               {[10, 25, 50, 100].map((n) => (
@@ -836,32 +1063,55 @@ export default function Home() {
             <Button
               className={`deploy-button ${position ? 'withdraw' : side}`}
               disabled={
-                finished ||
-                awaitingSettlement ||
-                !tradeReady ||
-                (!position && (!validAmount || !entryOpen))
+                practice
+                  ? finished ||
+                    awaitingSettlement ||
+                    !tradeReady ||
+                    (!position && (!validAmount || !entryOpen))
+                  : !!chain.busy ||
+                    (!!chain.address &&
+                      (position
+                        ? !(
+                            finished ||
+                            chain.pending.some(
+                              (r) => r.id === chain.current?.id,
+                            )
+                          ) &&
+                          (lobby || awaitingSettlement || !tradeReady)
+                        : !validAmount || !entryOpen))
               }
               onClick={position ? exitPosition : enter}
             >
               {position ? <Flag size={18} /> : <Swords size={18} />}{' '}
-              {position
-                ? lobby
-                  ? 'CANCEL DEPLOYMENT'
-                  : 'RETREAT & CASH OUT'
-                : entryOpen
-                  ? 'DEPLOY YOUR CORSAIRS'
-                  : 'ENTRY LOCKED'}{' '}
+              {!practice && !chain.address
+                ? 'CONNECT WALLET'
+                : !practice && chain.busy
+                  ? chain.busy.toUpperCase()
+                  : !practice &&
+                      position &&
+                      (finished ||
+                        chain.pending.some((r) => r.id === chain.current?.id))
+                    ? 'CLAIM PAYOUT / REFUND'
+                    : position
+                      ? lobby
+                        ? practice
+                          ? 'CANCEL DEPLOYMENT'
+                          : 'DEPLOYMENT CONFIRMED'
+                        : 'RETREAT & CASH OUT'
+                      : entryOpen
+                        ? 'DEPLOY YOUR CORSAIRS'
+                        : 'ENTRY LOCKED'}{' '}
               {!position && entryOpen && <ArrowUpRight size={18} />}
             </Button>
             {!position && !validAmount && (
               <p className="validation" role="alert">
                 Enter a whole dollar amount from $1 to $
-                {Math.floor(Math.min(250, cash))}.
+                {Math.floor(practice ? Math.min(250, cash) : cash)}.
               </p>
             )}
             <p className="demo-note">
               {live ? 'Live Coinbase prices' : 'Practice prices'} <span />
-              Simulated orders
+              {practice ? 'Simulated orders' : 'Monad testnet settlement'}
             </p>
           </div>
           <div className="position-section">
@@ -876,7 +1126,7 @@ export default function Home() {
                 {position && lobby
                   ? 'Reserved for opening mark'
                   : position
-                    ? `Live PnL · ${positionRoi >= 0 ? '+' : ''}${positionRoi.toFixed(2)}% return`
+                    ? `${practice ? 'Live PnL' : finished ? 'Claimable PnL' : 'Operator mark PnL'} - ${positionRoi >= 0 ? '+' : ''}${positionRoi.toFixed(2)}% return`
                     : mine
                       ? 'Realized PnL'
                       : 'Waiting for deployment'}
@@ -896,7 +1146,7 @@ export default function Home() {
                 </b>
               </span>
               <span>
-                Mark{' '}
+                {!practice ? 'Visual mark' : 'Mark'}{' '}
                 <b>
                   {position ? (
                     <AnimatedPrice value={round.price} market={round.market} />
@@ -905,11 +1155,25 @@ export default function Home() {
                   )}
                 </b>
               </span>
+              {!practice && (
+                <span>
+                  Operator mark{' '}
+                  <b>
+                    {chain.current?.markPrice
+                      ? formatPrice(
+                          Number(chain.current.markPrice) / 1e8,
+                          round.market,
+                        )
+                      : '--'}
+                  </b>
+                </span>
+              )}
               <span>
                 Margin <b>{position ? money(position.size) : '--'}</b>
               </span>
               <span>
-                Cash out <b>{position ? money(liveCashout) : '--'}</b>
+                {finished && !practice ? 'Claimable' : 'Cash out'}{' '}
+                <b>{position ? money(liveCashout) : '--'}</b>
               </span>
               <span>
                 Live multiple{' '}
@@ -936,61 +1200,104 @@ export default function Home() {
             </div>
           </div>
           <div className="arena-controls">
-            <div className="eyebrow">
-              MATCH CONTROL <span>{live ? 'LIVE MARKET' : 'PRACTICE'}</span>
-            </div>
-            <select
-              className="mode-select"
-              aria-label="Price mode"
-              value={round.mode}
-              disabled={!!position || !entryOpen}
-              onChange={(e) =>
-                restart(round.market, e.target.value as Round['mode'])
-              }
-            >
-              <option value="live">Live Coinbase prices</option>
-              <option value="simulation">Practice scenarios</option>
-            </select>
-            <div className="sim-row">
-              {!live && (
-                <select
-                  aria-label="Market scenario"
-                  value={scenario}
-                  onChange={(e) => setScenario(e.target.value as Scenario)}
-                  disabled={finished}
+            {!practice ? (
+              <>
+                <div className="eyebrow">
+                  MONAD ROUNDS <span>30 SECONDS</span>
+                </div>
+                <div className="duration-label">
+                  <span>Ambient crew</span>
+                  <b>
+                    {bias.long} L / {bias.short} S
+                  </b>
+                </div>
+                <div className="duration-label">
+                  <span>Operator mark</span>
+                  <b>
+                    {chain.current?.markAt
+                      ? `${Math.max(0, Math.floor(chain.now - chain.current.markAt))}s ago`
+                      : 'Pending'}
+                  </b>
+                </div>
+                <button
+                  className="battle-wallet"
+                  disabled={!!position && !finished && !chain.pending.length}
+                  onClick={() => chain.setSelected(undefined)}
                 >
-                  <option value="battle">Volatile market</option>
-                  <option value="rally">Long rally</option>
-                  <option value="selloff">Short takeover</option>
-                  <option value="flat">Flat market</option>
+                  Watch latest round
+                </button>
+                {chain.pending.map((r) => (
+                  <button
+                    className="battle-wallet"
+                    key={String(r.id)}
+                    disabled={!!chain.busy}
+                    onClick={() =>
+                      void chain.run('Payout claim', () => chain.claim(r))
+                    }
+                  >
+                    <Flag size={14} /> Claim {r.market} #{String(r.id)}
+                  </button>
+                ))}
+              </>
+            ) : (
+              <>
+                <div className="eyebrow">
+                  MATCH CONTROL <span>{live ? 'LIVE MARKET' : 'PRACTICE'}</span>
+                </div>
+                <select
+                  className="mode-select"
+                  aria-label="Price mode"
+                  value={round.mode}
+                  disabled={!!position || !entryOpen}
+                  onChange={(e) =>
+                    restart(round.market, e.target.value as Round['mode'])
+                  }
+                >
+                  <option value="live">Live Coinbase prices</option>
+                  <option value="simulation">Practice scenarios</option>
                 </select>
-              )}
-              {live && (
-                <span className="live-mark-label">
-                  {quoteFresh
-                    ? `Coinbase trade #${quote.blockNumber.toLocaleString()}`
-                    : 'Waiting for fresh Coinbase price'}
-                </span>
-              )}
-              <Button
-                size="icon"
-                variant="ghost"
-                disabled={finished || live || lobby}
-                title={paused ? 'Resume round' : 'Pause round'}
-                aria-label={paused ? 'Resume round' : 'Pause round'}
-                onClick={() => setPaused(!paused)}
-              >
-                {paused ? <Play /> : <Pause />}
-              </Button>
-            </div>
-            <div className="duration-label">
-              <span>Round duration</span>
-              <b>30 seconds</b>
-            </div>
-            <div className="duration-label">
-              <span>{lobby ? 'Entry window' : 'Between rounds'}</span>
-              <b>{lobby ? time(breakRemaining) : '10 seconds'}</b>
-            </div>
+                <div className="sim-row">
+                  {!live && (
+                    <select
+                      aria-label="Market scenario"
+                      value={scenario}
+                      onChange={(e) => setScenario(e.target.value as Scenario)}
+                      disabled={finished}
+                    >
+                      <option value="battle">Volatile market</option>
+                      <option value="rally">Long rally</option>
+                      <option value="selloff">Short takeover</option>
+                      <option value="flat">Flat market</option>
+                    </select>
+                  )}
+                  {live && (
+                    <span className="live-mark-label">
+                      {quoteFresh
+                        ? `Coinbase trade #${quote.blockNumber.toLocaleString()}`
+                        : 'Waiting for fresh Coinbase price'}
+                    </span>
+                  )}
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    disabled={finished || live || lobby}
+                    title={paused ? 'Resume round' : 'Pause round'}
+                    aria-label={paused ? 'Resume round' : 'Pause round'}
+                    onClick={() => setPaused(!paused)}
+                  >
+                    {paused ? <Play /> : <Pause />}
+                  </Button>
+                </div>
+                <div className="duration-label">
+                  <span>Round duration</span>
+                  <b>30 seconds</b>
+                </div>
+                <div className="duration-label">
+                  <span>{lobby ? 'Entry window' : 'Between rounds'}</span>
+                  <b>{lobby ? time(breakRemaining) : '10 seconds'}</b>
+                </div>
+              </>
+            )}
           </div>
         </aside>
       </div>
@@ -1015,130 +1322,235 @@ export default function Home() {
         <div className="leaderboard" id="leaderboard">
           <div className="section-heading">
             <h2>
-              <Trophy size={17} /> {boardView === 'friends' ? 'Live commanders' : 'Round leaderboard'}
+              <Trophy size={17} />{' '}
+              {boardView === 'friends'
+                ? 'Live commanders'
+                : 'Round leaderboard'}
             </h2>
-            <div className="board-tabs" role="group" aria-label="Leaderboard view">
-              <button aria-pressed={boardView === 'friends'} className={boardView === 'friends' ? 'active' : ''} onClick={() => setBoardView('friends')}>Friends</button>
-              <button aria-pressed={boardView === 'round'} className={boardView === 'round' ? 'active' : ''} onClick={() => setBoardView('round')}>Round</button>
-            </div>
-          </div>
-          {boardView === 'friends' ? <>
-            <div className="table-wrap">
-              <table className="friends-table">
-                <thead><tr><th>RANK</th><th>COMMANDER</th><th>STATUS</th><th>ROUNDS</th><th>WINS</th><th>LIVE PNL</th><th>TOTAL PNL</th></tr></thead>
-                <tbody>{demo.board.map((friend, index) => <tr key={friend.username} className={friend.username === demo.guest?.username ? 'your-row' : ''}>
-                  <td><span className={index === 0 ? 'rank first' : 'rank'}>{String(index + 1).padStart(2, '0')}</span></td>
-                  <td><span className={`commander-avatar ${friend.side ?? 'long'}`}>{friend.username.slice(0, 1).toUpperCase()}</span><b>{friend.username}</b>{friend.username === demo.guest?.username && <small className="you-tag">YOU</small>}</td>
-                  <td><span className={friend.side ?? ''}>{friend.online ? <span className="live-pip" /> : null}{friend.status === 'battle' ? `${friend.market} ${friend.side?.toUpperCase()}` : friend.status === 'queued' ? `${friend.market} QUEUED` : friend.status.toUpperCase()}</span></td>
-                  <td>{friend.rounds}</td><td>{friend.wins}</td>
-                  <td className={friend.livePnl >= 0 ? 'long' : 'short'}>{signed(friend.livePnl)}</td>
-                  <td className={friend.realizedPnl + friend.livePnl >= 0 ? 'long' : 'short'}>{signed(friend.realizedPnl + friend.livePnl)}</td>
-                </tr>)}</tbody>
-              </table>
-              {!demo.board.length && <div className="board-empty">{demo.error || 'No commanders yet. Share this page and invite a friend.'}</div>}
-            </div>
-            <div className="table-footer">SHARED PAPER-TRADING SCORES <span>{demo.board.filter((friend) => friend.online).length} online <span className="live-pip" /></span></div>
-          </> : <>
-          <div
-              className="board-tabs"
-              role="group"
-              aria-label="Filter leaderboard"
-            >
-              {(['all', 'long', 'short'] as const).map((t) => (
+            {practice && (
+              <div
+                className="board-tabs"
+                role="group"
+                aria-label="Leaderboard view"
+              >
                 <button
-                  key={t}
-                  aria-pressed={boardTab === t}
-                  className={boardTab === t ? 'active' : ''}
-                  onClick={() => setBoardTab(t)}
+                  aria-pressed={boardView === 'friends'}
+                  className={boardView === 'friends' ? 'active' : ''}
+                  onClick={() => setBoardView('friends')}
                 >
-                  {t === 'all' ? 'All' : t === 'long' ? 'Longs' : 'Shorts'}
+                  Friends
                 </button>
-              ))}
-            </div>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>RANK</th>
-                  <th>COMMANDER</th>
-                  <th>CREW</th>
-                  <th>MARGIN</th>
-                  <th>VALUE</th>
-                  <th>NET PNL</th>
-                  <th>RETURN</th>
-                </tr>
-              </thead>
-              <tbody>
-                {leaders
-                  .filter((p) => boardTab === 'all' || p.side === boardTab)
-                  .map((p) => (
-                    <tr key={p.id} className={p.id === 'you' ? 'your-row' : ''}>
-                      <td>
-                        <span
+                <button
+                  aria-pressed={boardView === 'round'}
+                  className={boardView === 'round' ? 'active' : ''}
+                  onClick={() => setBoardView('round')}
+                >
+                  Round
+                </button>
+              </div>
+            )}
+          </div>
+          {boardView === 'friends' ? (
+            <>
+              <div className="table-wrap">
+                <table className="friends-table">
+                  <thead>
+                    <tr>
+                      <th>RANK</th>
+                      <th>COMMANDER</th>
+                      <th>STATUS</th>
+                      <th>ROUNDS</th>
+                      <th>WINS</th>
+                      <th>LIVE PNL</th>
+                      <th>TOTAL PNL</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {demo.board.map((friend, index) => (
+                      <tr
+                        key={friend.username}
+                        className={
+                          friend.username === demo.guest?.username
+                            ? 'your-row'
+                            : ''
+                        }
+                      >
+                        <td>
+                          <span className={index === 0 ? 'rank first' : 'rank'}>
+                            {String(index + 1).padStart(2, '0')}
+                          </span>
+                        </td>
+                        <td>
+                          <span
+                            className={`commander-avatar ${friend.side ?? 'long'}`}
+                          >
+                            {friend.username.slice(0, 1).toUpperCase()}
+                          </span>
+                          <b>{friend.username}</b>
+                          {friend.username === demo.guest?.username && (
+                            <small className="you-tag">YOU</small>
+                          )}
+                        </td>
+                        <td>
+                          <span className={friend.side ?? ''}>
+                            {friend.online ? (
+                              <span className="live-pip" />
+                            ) : null}
+                            {friend.status === 'battle'
+                              ? `${friend.market} ${friend.side?.toUpperCase()}`
+                              : friend.status === 'queued'
+                                ? `${friend.market} QUEUED`
+                                : friend.status.toUpperCase()}
+                          </span>
+                        </td>
+                        <td>{friend.rounds}</td>
+                        <td>{friend.wins}</td>
+                        <td className={friend.livePnl >= 0 ? 'long' : 'short'}>
+                          {signed(friend.livePnl)}
+                        </td>
+                        <td
                           className={
-                            leaders.indexOf(p) === 0 ? 'rank first' : 'rank'
+                            friend.realizedPnl + friend.livePnl >= 0
+                              ? 'long'
+                              : 'short'
                           }
                         >
-                          {leaders.indexOf(p) === 0 ? (
-                            <Trophy size={13} />
-                          ) : (
-                            String(leaders.indexOf(p) + 1).padStart(2, '0')
-                          )}
-                        </span>
-                      </td>
-                      <td>
-                        <span className={`commander-avatar ${p.side}`}>
-                          {p.name.slice(0, 1)}
-                        </span>
-                        <b>{p.name}</b>
-                        {p.id === 'you' && (
-                          <small className="you-tag">YOU</small>
-                        )}
-                      </td>
-                      <td>
-                        <span className={`legion-label ${p.side}`}>
-                          {p.side === 'long' ? (
-                            <ArrowUpRight size={12} />
-                          ) : (
-                            <ArrowDownRight size={12} />
-                          )}{' '}
-                          {p.side.toUpperCase()}
-                        </span>
-                      </td>
-                      <td>{money(p.size)}</td>
-                      <td>{money(p.value)}</td>
-                      <td className={p.pnl >= 0 ? 'long' : 'short'}>
-                        {signed(p.pnl)}
-                      </td>
-                      <td className={p.pnl >= 0 ? 'long' : 'short'}>
-                        {p.pnl >= 0 ? '+' : ''}
-                        {positionReturn(
-                          p,
-                          round.price,
-                          round.elapsed,
-                          round.duration,
-                        ).toFixed(2)}
-                        %
-                      </td>
+                          {signed(friend.realizedPnl + friend.livePnl)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {!demo.board.length && (
+                  <div className="board-empty">
+                    {demo.error ||
+                      'No commanders yet. Share this page and invite a friend.'}
+                  </div>
+                )}
+              </div>
+              <div className="table-footer">
+                SHARED PAPER-TRADING SCORES{' '}
+                <span>
+                  {demo.board.filter((friend) => friend.online).length} online{' '}
+                  <span className="live-pip" />
+                </span>
+              </div>
+            </>
+          ) : (
+            <>
+              <div
+                className="board-tabs"
+                role="group"
+                aria-label="Filter leaderboard"
+              >
+                {(['all', 'long', 'short'] as const).map((t) => (
+                  <button
+                    key={t}
+                    aria-pressed={boardTab === t}
+                    className={boardTab === t ? 'active' : ''}
+                    onClick={() => setBoardTab(t)}
+                  >
+                    {t === 'all' ? 'All' : t === 'long' ? 'Longs' : 'Shorts'}
+                  </button>
+                ))}
+              </div>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>RANK</th>
+                      <th>COMMANDER</th>
+                      <th>CREW</th>
+                      <th>MARGIN</th>
+                      <th>VALUE</th>
+                      <th>NET PNL</th>
+                      <th>RETURN</th>
                     </tr>
-                  ))}
-              </tbody>
-            </table>
-          </div>
-          <div className="table-footer">
-            ROUND PNL RANKINGS{' '}
-            <span>
-              {leaders.length} commanders <span className="live-pip" />
-            </span>
-          </div>
-          </>}
+                  </thead>
+                  <tbody>
+                    {leaders
+                      .filter((p) => boardTab === 'all' || p.side === boardTab)
+                      .map((p) => (
+                        <tr
+                          key={p.id}
+                          className={p.id === 'you' ? 'your-row' : ''}
+                        >
+                          <td>
+                            <span
+                              className={
+                                leaders.indexOf(p) === 0 ? 'rank first' : 'rank'
+                              }
+                            >
+                              {leaders.indexOf(p) === 0 ? (
+                                <Trophy size={13} />
+                              ) : (
+                                String(leaders.indexOf(p) + 1).padStart(2, '0')
+                              )}
+                            </span>
+                          </td>
+                          <td>
+                            <span className={`commander-avatar ${p.side}`}>
+                              {p.name.slice(0, 1)}
+                            </span>
+                            <b>{p.name}</b>
+                            {p.id === 'you' && (
+                              <small className="you-tag">YOU</small>
+                            )}
+                          </td>
+                          <td>
+                            <span className={`legion-label ${p.side}`}>
+                              {p.side === 'long' ? (
+                                <ArrowUpRight size={12} />
+                              ) : (
+                                <ArrowDownRight size={12} />
+                              )}{' '}
+                              {p.side.toUpperCase()}
+                            </span>
+                          </td>
+                          <td>{money(p.size)}</td>
+                          <td>{money(p.value)}</td>
+                          <td className={p.pnl >= 0 ? 'long' : 'short'}>
+                            {signed(p.pnl)}
+                          </td>
+                          <td className={p.pnl >= 0 ? 'long' : 'short'}>
+                            {p.pnl >= 0 ? '+' : ''}
+                            {(practice
+                              ? positionReturn(
+                                  p,
+                                  round.price,
+                                  round.elapsed,
+                                  round.duration,
+                                )
+                              : p.size
+                                ? (p.pnl / p.size) * 100
+                                : 0
+                            ).toFixed(2)}
+                            %
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="table-footer">
+                {practice
+                  ? 'ROUND PNL RANKINGS'
+                  : 'YOUR CONTRACT-VERIFIED POSITION'}{' '}
+                <span>
+                  {leaders.length} commanders <span className="live-pip" />
+                </span>
+              </div>
+            </>
+          )}
         </div>
         <div className="battle-feed">
           <div className="section-heading">
             <h2>
               <Zap size={17} /> Battle feed
             </h2>
-            <span className="feed-live">SIMULATED</span>
+            <span className="feed-live">
+              {practice ? 'SIMULATED' : 'MONAD'}
+            </span>
           </div>
           <div className="feed-items">
             {round.events
@@ -1192,8 +1604,18 @@ export default function Home() {
           <>
             <div className="eyebrow">YOUR CAMPAIGN</div>
             <h2>Battle history</h2>
-            {history.length ? (
-              history.map((r) => (
+            {(practice
+              ? history
+              : chain.rounds
+                  .filter((r) => r.closePrice || r.cancelled)
+                  .map((r) => projectBattle(r, r.market, chain.now, 0))
+            ).length ? (
+              (practice
+                ? history
+                : chain.rounds
+                    .filter((r) => r.closePrice || r.cancelled)
+                    .map((r) => projectBattle(r, r.market, chain.now, 0))
+              ).map((r) => (
                 <div className="history-row" key={r.id}>
                   <span>
                     {r.market} / USD - Round {r.number}
@@ -1216,6 +1638,35 @@ export default function Home() {
             )}
           </>
         </dialog>
+      )}
+      {!practice && walletOpen && (
+        <WalletPanel
+          chain={{
+            address: chain.address,
+            connect: chain.connect,
+            disconnect: chain.disconnect,
+            busy: chain.busy,
+            message: chain.message,
+            error: chain.error,
+            run: chain.run,
+            fund: chain.fund,
+            withdraw: chain.withdraw,
+            mint: chain.mint,
+            authorize: chain.authorize,
+            revoke: chain.revoke,
+            relayReady: chain.relayReady,
+            sessionReady: chain.sessionReady,
+            credits: Number(chain.credits) / 1e6,
+            balance: Number(chain.balance) / 1e6,
+            sessionBudget: Number(chain.session?.[2] ?? 0n) / 1e6,
+            sessionCap: Number(chain.session?.[1] ?? 0n) / 1e6,
+            hasSession:
+              !!chain.session &&
+              chain.session[3] > BigInt(Math.floor(chain.now)),
+          }}
+          stake={amount}
+          onClose={() => setWalletOpen(false)}
+        />
       )}
     </main>
   );

@@ -1,12 +1,10 @@
 import { createPublicClient, http, parseAbi, type Address } from 'viem';
 import { monadTestnet } from 'viem/chains';
 
-export const arenaAddress = process.env.NEXT_PUBLIC_TRADERIFT_ARENA as
-  | Address
-  | undefined ?? '0x324282dd4e739c36d1c4c8440372de0fb7cf71a7';
-export const tokenAddress = process.env.NEXT_PUBLIC_TRADERIFT_TOKEN as
-  | Address
-  | undefined ?? '0x07ac30bd6ab41f91e47f0fbadb63ade4ce7edb6c';
+export const arenaAddress = (process.env.NEXT_PUBLIC_TRADERIFT_ARENA ||
+  '0x324282dd4e739c36d1c4c8440372de0fb7cf71a7') as Address;
+export const tokenAddress = (process.env.NEXT_PUBLIC_TRADERIFT_TOKEN ||
+  '0x07ac30bd6ab41f91e47f0fbadb63ade4ce7edb6c') as Address;
 export const onchainConfigured = Boolean(arenaAddress && tokenAddress);
 export const publicClient = createPublicClient({
   chain: monadTestnet,
@@ -32,6 +30,7 @@ export const arenaAbi = parseAbi([
   'function enter(uint256,bool,uint256)',
   'function retreat(uint256)',
   'function claim(uint256)',
+  'function cancelUnpricedRound(uint256)',
   'function enterWithSession(address,uint256,bool,uint256,uint256,bytes)',
   'function retreatWithSession(address,uint256,uint256,bytes)',
 ]);

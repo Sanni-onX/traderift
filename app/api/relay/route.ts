@@ -6,9 +6,16 @@ import {
   type Address,
   type Hex,
 } from 'viem';
-import { privateKeyToAccount } from 'viem/accounts';
+import { nonceManager, privateKeyToAccount } from 'viem/accounts';
 import { monadTestnet } from 'viem/chains';
 import { arenaAbi, arenaAddress, publicClient } from '@/lib/onchain';
+
+export async function GET() {
+  return NextResponse.json(
+    { ready: Boolean(process.env.TRADERIFT_RELAYER_KEY && arenaAddress) },
+    { headers: { 'Cache-Control': 'no-store' } },
+  );
+}
 
 export async function POST(request: NextRequest) {
   const key = process.env.TRADERIFT_RELAYER_KEY as Hex | undefined;
@@ -30,7 +37,7 @@ export async function POST(request: NextRequest) {
     const signature = data.signature as Hex;
     const roundId = BigInt(data.roundId as string);
     const nonce = BigInt(data.nonce as string);
-    const account = privateKeyToAccount(key);
+    const account = privateKeyToAccount(key, { nonceManager });
     const wallet = createWalletClient({
       account,
       chain: monadTestnet,

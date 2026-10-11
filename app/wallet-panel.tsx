@@ -1,0 +1,191 @@
+'use client';
+import { useEffect, useRef, useState } from 'react';
+import { Coins, Shield, Wallet, X } from 'lucide-react';
+import type { useChainArena } from '@/lib/use-chain-arena';
+
+type WalletView = Pick<
+  ReturnType<typeof useChainArena>,
+  | 'address'
+  | 'connect'
+  | 'disconnect'
+  | 'busy'
+  | 'message'
+  | 'error'
+  | 'run'
+  | 'fund'
+  | 'withdraw'
+  | 'mint'
+  | 'authorize'
+  | 'revoke'
+  | 'relayReady'
+  | 'sessionReady'
+> & {
+  credits: number;
+  balance: number;
+  sessionBudget: number;
+  sessionCap: number;
+  hasSession: boolean;
+};
+
+export function WalletPanel({
+  chain,
+  stake,
+  onClose,
+}: {
+  chain: WalletView;
+  stake: string;
+  onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [amount, setAmount] = useState('100');
+  useEffect(() => {
+    const focus = document.activeElement as HTMLElement | null;
+    dialog.current?.showModal();
+    return () => {
+      dialog.current?.close();
+      focus?.focus();
+    };
+  }, []);
+  const blocked = !chain.address || !!chain.busy;
+  return (
+    <dialog
+      ref={dialog}
+      className="result-dialog battle-wallet-dialog"
+      onCancel={onClose}
+      aria-labelledby="wallet-title"
+    >
+      <button
+        className="modal-close"
+        title="Close wallet"
+        aria-label="Close wallet"
+        onClick={onClose}
+      >
+        <X size={20} />
+      </button>
+      <div className="eyebrow">MONAD TESTNET</div>
+      <h2 id="wallet-title">Your war chest</h2>
+      <div className="wallet-address">
+        <Wallet size={17} />
+        <span>{chain.address ?? 'Wallet not connected'}</span>
+      </div>
+      <button
+        className="battle-wallet"
+        disabled={!!chain.busy}
+        onClick={() =>
+          chain.address
+            ? chain.disconnect()
+            : void chain.run('Connection', chain.connect)
+        }
+      >
+        {chain.address ? 'Disconnect' : 'Connect wallet'}
+      </button>
+      <section className="wallet-funding">
+        <h3>
+          <Coins size={17} /> Funds
+        </h3>
+        <div className="wallet-balances">
+          <span>
+            Vault <b>{chain.credits.toFixed(2)} tUSD</b>
+          </span>
+          <span>
+            Wallet <b>{chain.balance.toFixed(2)} tUSD</b>
+          </span>
+        </div>
+        <label className="field-label" htmlFor="fund-amount">
+          Amount (tUSD)
+        </label>
+        <input
+          id="fund-amount"
+          type="number"
+          min="0.000001"
+          step="1"
+          value={amount}
+          onChange={(e) => setAmount(e.target.value)}
+        />
+        <div className="wallet-actions">
+          <button
+            disabled={blocked}
+            onClick={() => void chain.run('Deposit', () => chain.fund(amount))}
+          >
+            Approve & deposit
+          </button>
+          <button
+            disabled={blocked}
+            onClick={() =>
+              void chain.run('Withdrawal', () => chain.withdraw(amount))
+            }
+          >
+            Withdraw
+          </button>
+          {process.env.NEXT_PUBLIC_TRADERIFT_FAUCET !== 'false' && (
+            <button
+              disabled={blocked}
+              onClick={() => void chain.run('Test token mint', chain.mint)}
+            >
+              Get 100 tUSD
+            </button>
+          )}
+        </div>
+      </section>
+      <section className="wallet-funding">
+        <h3>
+          <Shield size={17} /> Session{' '}
+          <span>{chain.sessionReady ? 'Ready' : 'Wallet signing'}</span>
+        </h3>
+        <div className="wallet-balances">
+          <span>
+            Per-round cap{' '}
+            <b>
+              {chain.sessionReady ? chain.sessionCap.toFixed(2) : stake} tUSD
+            </b>
+          </span>
+          <span>
+            Budget{' '}
+            <b>
+              {chain.sessionReady
+                ? chain.sessionBudget.toFixed(2)
+                : (Number(stake) * 10).toFixed(2)}{' '}
+              tUSD
+            </b>
+          </span>
+        </div>
+        <small className="wallet-warning">
+          One-hour authorization. Session key stays in this tab. Testnet funds
+          only.
+        </small>
+        {!chain.relayReady && (
+          <p className="validation">
+            One-tap relayer is unavailable. You can still enter and retreat by
+            signing each transaction.
+          </p>
+        )}
+        <div className="wallet-actions">
+          <button
+            disabled={blocked || !chain.relayReady}
+            onClick={() =>
+              void chain.run('Session authorization', () =>
+                chain.authorize(stake),
+              )
+            }
+          >
+            Authorize session
+          </button>
+          <button
+            disabled={blocked || !chain.hasSession}
+            onClick={() => void chain.run('Session revocation', chain.revoke)}
+          >
+            Revoke
+          </button>
+        </div>
+      </section>
+      <p role="status" className="wallet-warning">
+        {chain.message ||
+          chain.error ||
+          (chain.busy ? `${chain.busy} pending...` : '')}
+      </p>
+      <button className="battle-wallet wallet-return" onClick={onClose}>
+        Return to battlefield
+      </button>
+    </dialog>
+  );
+}

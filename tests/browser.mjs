@@ -28,6 +28,34 @@ try {
     });
   });
   let online = true;
+  let username;
+  await page.route('**/api/demo/**', async (route) => {
+    if (route.request().url().endsWith('/signup')) {
+      username = route.request().postDataJSON().username;
+      return route.fulfill({ json: { username, token: 'browser-test-token' } });
+    }
+    if (route.request().url().endsWith('/board'))
+      return route.fulfill({
+        json: {
+          board: username
+            ? [
+                {
+                  username,
+                  online: true,
+                  status: 'spectating',
+                  market: 'BTC',
+                  side: null,
+                  rounds: 0,
+                  wins: 0,
+                  livePnl: 0,
+                  realizedPnl: 0,
+                },
+              ]
+            : [],
+        },
+      });
+    return route.fulfill({ json: { ok: true } });
+  });
   let coinbaseStream;
   await page.routeWebSocket('wss://ws-feed.exchange.coinbase.com', (stream) => {
     coinbaseStream = stream;
@@ -62,10 +90,16 @@ try {
     });
   });
   await page.clock.install();
-  await page.goto('http://localhost:5173/', { waitUntil: 'domcontentloaded' });
-  await page.getByLabel('Username').fill(`Player${Math.random().toString(36).slice(2, 8)}`);
+  await page.goto('http://localhost:5173/practice', {
+    waitUntil: 'domcontentloaded',
+  });
+  await page
+    .getByLabel('Username')
+    .fill(`Player${Math.random().toString(36).slice(2, 8)}`);
   await page.getByRole('button', { name: 'Join battle' }).click();
-  await page.waitForFunction(() => document.querySelectorAll('#leaderboard tbody tr').length > 0);
+  await page.waitForFunction(
+    () => document.querySelectorAll('#leaderboard tbody tr').length > 0,
+  );
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.waitForFunction(() => !!window.battleTools?.get_battle_state);
   await page.waitForFunction(() =>
