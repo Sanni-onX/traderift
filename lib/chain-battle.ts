@@ -37,12 +37,20 @@ export function selectRound(
   now: number,
   pinned?: bigint,
 ) {
-  if (pinned !== undefined) return rounds.find((r) => r.id === pinned);
-  const pairs = rounds.filter((r) => r.market === market);
-  return (
-    pairs.find((r) => !r.cancelled && !r.closePrice && now < r.closesAt) ??
-    pairs[0]
-  );
+  const expired = (r: ChainRound) =>
+    !r.cancelled &&
+    !r.closePrice &&
+    ((!r.openPrice && now > r.opensAt + 5) || now > r.closesAt + 5);
+  // An abandoned round remains claimable, but must not trap the live arena.
+  const held = rounds.find((r) => r.id === pinned && r.market === market);
+  if (held && !expired(held)) return held;
+  return rounds
+    .filter(
+      (r) =>
+        r.market === market && !r.cancelled && !r.closePrice && !expired(r),
+    )
+    .sort((a, b) => a.opensAt - b.opensAt)
+    .find((r) => now <= r.closesAt + 5);
 }
 
 export function claimValue(round: ChainRound, held: HeldPosition): bigint {

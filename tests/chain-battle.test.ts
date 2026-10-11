@@ -66,8 +66,39 @@ test('lobby has no frozen fake opening price and entries use chain deadlines', (
 });
 test('pinned position survives rotation; no completed round reopens for bids', () => {
   const next = { ...round, id: 8n, opensAt: 140, closesAt: 170, openPrice: 0n };
-  assert.equal(selectRound([next, round], 'BTC', 141, 7n)?.id, 7n);
+  assert.equal(
+    selectRound(
+      [next, { ...round, closePrice: 84001_00000000n }],
+      'BTC',
+      141,
+      7n,
+    )?.id,
+    7n,
+  );
   assert.equal(selectRound([next, round], 'BTC', 141)?.id, 8n);
   assert.equal(projectBattle(round, 'BTC', 140, 84001).phase, 'resolving');
   assert.equal(projectBattle(undefined, 'MON', 140, 0.02).entryDeadline, 0);
+});
+test('abandoned rounds cannot freeze automatic selection or a pinned battle', () => {
+  const next = { ...round, id: 8n, opensAt: 140, closesAt: 170, openPrice: 0n };
+  assert.equal(selectRound([round], 'BTC', 132)?.id, 7n);
+  assert.equal(selectRound([round], 'BTC', 136), undefined);
+  assert.equal(selectRound([round], 'BTC', 136, 7n), undefined);
+  assert.equal(selectRound([next, round], 'BTC', 136, 7n)?.id, 8n);
+  assert.equal(
+    selectRound([{ ...round, openPrice: 0n }], 'BTC', 106),
+    undefined,
+  );
+  assert.equal(
+    selectRound([{ ...round, cancelled: true }], 'BTC', 110),
+    undefined,
+  );
+  assert.equal(
+    selectRound([{ ...round, closePrice: 84001_00000000n }], 'BTC', 136),
+    undefined,
+  );
+});
+test('automatic selection prefers an active round over a future lobby', () => {
+  const next = { ...round, id: 8n, opensAt: 140, closesAt: 170, openPrice: 0n };
+  assert.equal(selectRound([next, round], 'BTC', 120)?.id, 7n);
 });

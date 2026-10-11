@@ -302,6 +302,7 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
     ),
   );
   const awaitingSettlement = !finished && round.elapsed >= round.duration;
+  const waitingForRound = !practice && !chain.current;
   if (round.phase === 'lobby' || round.phase === 'battle') {
     lastCounts.current = counts;
   }
@@ -332,7 +333,12 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
       : 0;
   const creditedPositions = useRef(new Set<string>());
   useEffect(() => {
-    if (practice || !chain.current) return;
+    if (practice) return;
+    if (chain.selected !== undefined && chain.current?.id !== chain.selected) {
+      chain.setSelected(undefined);
+      return;
+    }
+    if (!chain.current) return;
     if (chain.selected === undefined && !finished && !awaitingSettlement) {
       chain.setSelected(chain.current.id);
     } else if (
@@ -767,7 +773,7 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
         >
           <Battlefield
             key={round.id}
-            staging={lobby}
+            staging={lobby || (!practice && !round.open)}
             price={round.price}
             progress={round.elapsed / round.duration}
             onCombatUpdate={setCombat}
@@ -803,13 +809,17 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
             </div>
             <div className="round-clock">
               <small>
-                {lobby
-                  ? 'DEPLOYMENT CLOSES IN'
-                  : resolving
-                    ? winner
-                      ? 'FINAL ELIMINATION'
-                      : 'DRAW SETTLEMENT'
-                    : `ROUND ${round.number.toString().padStart(3, '0')}`}
+                {waitingForRound
+                  ? 'WAITING FOR OPERATOR'
+                  : awaitingSettlement && !resolving
+                    ? 'CONFIRMING CLOSE'
+                    : lobby
+                      ? 'DEPLOYMENT CLOSES IN'
+                      : resolving
+                        ? winner
+                          ? 'FINAL ELIMINATION'
+                          : 'DRAW SETTLEMENT'
+                        : `ROUND ${round.number.toString().padStart(3, '0')}`}
               </small>
               <strong
                 className={
@@ -821,20 +831,22 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
                     : ''
                 }
               >
-                {resolving
-                  ? winner
-                    ? `${winner === 'long' ? combat.shortAlive : combat.longAlive} LEFT`
-                    : '0.97x'
-                  : time(
-                      lobby
-                        ? breakRemaining
-                        : Math.max(0, round.duration - round.elapsed),
-                    )}
+                {waitingForRound || (awaitingSettlement && !resolving)
+                  ? '--:--'
+                  : resolving
+                    ? winner
+                      ? `${winner === 'long' ? combat.shortAlive : combat.longAlive} LEFT`
+                      : '0.97x'
+                    : time(
+                        lobby
+                          ? breakRemaining
+                          : Math.max(0, round.duration - round.elapsed),
+                      )}
               </strong>
               <div className="clock-progress">
                 <i
                   style={{
-                    width: `${100 * (lobby ? breakRemaining / BREAK_SECONDS : resolving ? (winner ? (winner === 'long' ? combat.shortAlive / Math.max(1, visualCounts.short) : combat.longAlive / Math.max(1, visualCounts.long)) : 0) : 1 - round.elapsed / round.duration)}%`,
+                    width: `${100 * (waitingForRound ? 0 : lobby ? Math.min(1, breakRemaining / BREAK_SECONDS) : resolving ? (winner ? (winner === 'long' ? combat.shortAlive / Math.max(1, visualCounts.short) : combat.longAlive / Math.max(1, visualCounts.long)) : 0) : 1 - round.elapsed / round.duration)}%`,
                   }}
                 />
               </div>
@@ -991,6 +1003,9 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
                 </button>
                 <small>
                   {chain.error ||
+                    (waitingForRound
+                      ? 'No round scheduled. The Monad operator must be running with funded gas. Pending stakes remain refundable in Manage funds & session.'
+                      : undefined) ||
                     chain.busy ||
                     chain.message ||
                     (!chain.current

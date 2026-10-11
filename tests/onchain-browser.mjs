@@ -36,6 +36,7 @@ try {
     page.on('pageerror', (error) => errors.push(error.message));
     let opens = Math.floor(Date.now() / 1000) + 60;
     let nextOpens = opens + 40;
+    let nextOpen = 0n;
     let credit = 0n,
       balance = 100_000000n,
       held = [0n, false, false];
@@ -66,10 +67,10 @@ try {
                 stringToHex('BTC', { size: 32 }),
                 BigInt(nextOpens),
                 BigInt(nextOpens + 30),
+                nextOpen,
                 0n,
-                0n,
-                0n,
-                0n,
+                nextOpen,
+                BigInt(nextOpen ? Math.floor(Date.now() / 1000) : 0),
                 false,
                 0n,
                 0n,
@@ -382,6 +383,47 @@ try {
       audit.length && audit.every((alive) => alive === 0),
       'Claiming must not replace a battlefield before elimination',
     );
+    // Simulate an operator outage after the next lobby was pinned.
+    nextOpens = Math.floor(Date.now() / 1000) - 36;
+    await page.waitForFunction(
+      () => document.querySelector('main')?.dataset.roundId === 'waiting-BTC',
+    );
+    assert.equal(
+      await page.locator('.round-clock strong').innerText(),
+      '--:--',
+    );
+    await page.waitForFunction(
+      () =>
+        Number(document.querySelector('canvas')?.dataset.longAlive) +
+          Number(document.querySelector('canvas')?.dataset.shortAlive) ===
+        100,
+    );
+    await page.screenshot({
+      path: `outputs/operator-waiting-${viewport.width}.png`,
+    });
+    // Only a genuine scheduled chain round may restart the countdown.
+    nextOpens = Math.floor(Date.now() / 1000) + 10;
+    await page.waitForFunction(
+      () => document.querySelector('main')?.dataset.roundId === 'monad-2',
+    );
+    const countdown = await page.locator('.round-clock strong').innerText();
+    await page.waitForFunction(
+      (previous) =>
+        document.querySelector('.round-clock strong')?.textContent !== previous,
+      countdown,
+    );
+    while (Math.floor(Date.now() / 1000) < nextOpens)
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    nextOpen = 84000_00000000n;
+    await page.waitForFunction(
+      () =>
+        document.querySelector('.round-clock small')?.textContent ===
+        'ROUND 002',
+    );
+    assert.notEqual(
+      await page.locator('.round-clock strong').innerText(),
+      '00:00',
+    );
     assert.equal(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
@@ -400,6 +442,7 @@ try {
         staleRetreatBlocked: true,
         claim: true,
         eliminationBeforeRotation: true,
+        operatorOutageRecovery: true,
         canvasColors: colors,
       }),
     );
