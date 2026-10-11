@@ -41,6 +41,9 @@ import {
   tokenAddress,
 } from '@/lib/onchain';
 
+const faucetEnabled = process.env.NEXT_PUBLIC_TRADERIFT_FAUCET === 'true' ||
+  process.env.NEXT_PUBLIC_TRADERIFT_FAUCET === undefined;
+
 type ArenaRound = {
   id: bigint;
   market: string;
@@ -507,7 +510,7 @@ export default function OnchainPage() {
                   >
                     Withdraw
                   </button>
-                  {process.env.NEXT_PUBLIC_TRADERIFT_FAUCET === 'true' && (
+                  {faucetEnabled && (
                     <button
                       disabled={!address || !!busy}
                       onClick={() =>

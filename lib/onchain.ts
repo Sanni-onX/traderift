@@ -3,10 +3,10 @@ import { monadTestnet } from 'viem/chains';
 
 export const arenaAddress = process.env.NEXT_PUBLIC_TRADERIFT_ARENA as
   | Address
-  | undefined;
+  | undefined ?? '0x324282dd4e739c36d1c4c8440372de0fb7cf71a7';
 export const tokenAddress = process.env.NEXT_PUBLIC_TRADERIFT_TOKEN as
   | Address
-  | undefined;
+  | undefined ?? '0x07ac30bd6ab41f91e47f0fbadb63ade4ce7edb6c';
 export const onchainConfigured = Boolean(arenaAddress && tokenAddress);
 export const publicClient = createPublicClient({
   chain: monadTestnet,
