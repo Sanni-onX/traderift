@@ -124,7 +124,7 @@ export default function OnchainPage() {
           });
           return {
             id,
-            market: hexToString(data[0], { size: 32 }),
+            market: hexToString(data[0], { size: 32 }).replace(/\0/g, ''),
             opensAt: Number(data[1]),
             closesAt: Number(data[2]),
             openPrice: data[3],

@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { createPublicClient, createWalletClient, hexToString, http, pad, stringToHex } from 'viem';
+import { createPublicClient, createWalletClient, hexToString, http, stringToHex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { monadTestnet } from 'viem/chains';
 const arenaAbi = JSON.parse(await readFile(new URL('../artifacts/contracts/TradeRiftArena.sol/TradeRiftArena.json', import.meta.url), 'utf8')).abi;
@@ -38,8 +38,10 @@ async function tick(market) {
   const now = Number((await publicClient.getBlock()).timestamp);
   if (!state) {
     const count = await publicClient.readContract({ address: arena, abi: arenaAbi, functionName: 'nextRoundId' });
-    const opensAt = now + 12;
-    await send('createRound', [pad(stringToHex(market), { size: 32 }), BigInt(opensAt)]);
+    // Stagger opening windows so one oracle wallet can post three markets without
+    // one slow ticker request consuming another market's two-second mark window.
+    const opensAt = now + 20 + Object.keys(products).indexOf(market) * 5;
+    await send('createRound', [stringToHex(market, { size: 32 }), BigInt(opensAt)]);
     state = { id: count, opensAt, closesAt: opensAt + 30, opened: false, closed: false };
     active.set(market, state);
     console.log(`${market} round ${count} lobby until ${opensAt}`);
@@ -52,6 +54,7 @@ async function tick(market) {
       active.delete(market);
       return;
     }
+    if (now > state.opensAt + 2) return;
     const mark = await price(market);
     if (mark.observedAt < state.opensAt) return;
     await send('reportOpen', [state.id, mark.value, BigInt(mark.observedAt)]);
@@ -78,7 +81,7 @@ async function tick(market) {
 const count = await publicClient.readContract({ address: arena, abi: arenaAbi, functionName: 'nextRoundId' });
 for (let id = count > 20n ? count - 20n : 1n; id < count; id++) {
   const round = await publicClient.readContract({ address: arena, abi: arenaAbi, functionName: 'rounds', args: [id] });
-  const market = hexToString(round[0], { size: 32 });
+  const market = hexToString(round[0], { size: 32 }).replace(/\0/g, '');
   if (market in products && !round[4] && !round[7]) {
     active.set(market, { id, opensAt: Number(round[1]), closesAt: Number(round[2]), opened: !!round[3], closed: false });
   }
