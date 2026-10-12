@@ -278,7 +278,8 @@ try {
     await page.goto('http://localhost:5173/', {
       waitUntil: 'domcontentloaded',
     });
-    await page.getByRole('heading', { name: /BTC Battleground/ }).waitFor();
+    await page.locator('.market-tabs button.active').waitFor();
+    assert.equal(await page.locator('.arena-title').count(), 0);
     await page.waitForFunction(
       () => document.querySelector('main')?.dataset.gameReady === 'true',
     );
@@ -395,6 +396,30 @@ try {
         });
         throw error;
       });
+    await page.getByText('Coinbase estimate', { exact: false }).waitFor();
+    const firstPnl = await page.locator('.pnl-value strong').innerText();
+    stream.send(
+      JSON.stringify({
+        type: 'ticker',
+        product_id: 'BTC-USD',
+        price: '84050.5',
+        trade_id: 3,
+        time: new Date().toISOString(),
+      }),
+    );
+    await page.waitForFunction(
+      (previous) =>
+        document.querySelector('.pnl-value strong')?.textContent !== previous,
+      firstPnl,
+    );
+    const commandOverflow = await page
+      .locator('.command-panel')
+      .evaluate((element) => getComputedStyle(element).overflowY);
+    assert.notEqual(
+      commandOverflow,
+      'auto',
+      'command panel does not scroll internally',
+    );
     await page.waitForFunction(
       () => Number(document.querySelector('canvas')?.dataset.frame) > 30,
     );

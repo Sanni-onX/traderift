@@ -280,6 +280,27 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
           ? chain.payout
           : chain.preview,
     ) / 1e6;
+  const liveEstimate =
+    !practice &&
+    chain.position?.[0] &&
+    !lobby &&
+    !round.settled &&
+    quoteFresh &&
+    round.open > 0
+      ? cashoutValue(
+          {
+            id: 'you',
+            name: 'Your wallet',
+            side: chain.position[1] ? 'long' : 'short',
+            size: Number(chain.position[0]) / 1e6,
+            entry: round.open,
+            closed: false,
+          },
+          round.price,
+          round.elapsed,
+          round.duration,
+        )
+      : chainValue;
   const leaders = practice
     ? standings(round)
     : round.positions
@@ -288,8 +309,8 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
           name: chain.address
             ? `${chain.address.slice(0, 6)}...${chain.address.slice(-4)}`
             : 'Your wallet',
-          value: lobby ? p.size : chainValue,
-          pnl: lobby ? 0 : chainValue - p.size,
+          value: lobby ? p.size : liveEstimate,
+          pnl: lobby ? 0 : liveEstimate - p.size,
         }))
         .filter((p) => !p.closed);
   const mine = leaders.find((p) => p.id === 'you');
@@ -321,16 +342,16 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
     : Number(chain.credits) / 1e6;
   const equity = practice
     ? bankroll + (position ? (mine?.pnl ?? 0) : 0)
-    : cash + (position ? (lobby ? position.size : chainValue) : 0);
+    : cash + (position ? (lobby ? position.size : liveEstimate) : 0);
   const positionRoi = !practice
     ? position?.size
-      ? (chainValue / position.size - 1) * 100
+      ? (liveEstimate / position.size - 1) * 100
       : 0
     : position
       ? positionReturn(position, round.price, round.elapsed, round.duration)
       : 0;
   const liveCashout = !practice
-    ? chainValue
+    ? liveEstimate
     : position
       ? cashoutValue(position, round.price, round.elapsed, round.duration)
       : 0;
@@ -597,6 +618,14 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
           </span>
           TRADE<span>RIFT</span>
         </a>
+        <div className="battle-mode" role="group" aria-label="Game mode">
+          <a href="/" aria-current={!practice ? 'page' : undefined}>
+            <Swords size={13} /> Monad
+          </a>
+          <a href="/practice" aria-current={practice ? 'page' : undefined}>
+            <Flag size={13} /> Practice
+          </a>
+        </div>
         <nav aria-label="Main navigation">
           <button
             className="nav-active"
@@ -621,6 +650,15 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
           </a>
         </nav>
         <div className="account">
+          <span className="header-status status-dot">
+            {lobby
+              ? entryOpen
+                ? 'ENTRY OPEN'
+                : 'ENTRY CLOSED'
+              : awaitingSettlement
+                ? 'SETTLING'
+                : 'BATTLE LIVE'}
+          </span>
           <span className="demo-tag">
             <span /> {practice ? 'PAPER TRADING' : 'MONAD TESTNET'}
           </span>
@@ -659,57 +697,6 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
           )}
         </div>
       </header>
-      <section className="arena-title">
-        <div>
-          <div className="eyebrow">THUNDERSTEPPE / SEASON 01</div>
-          <h1>
-            {round.market} Battleground <span>01</span>
-          </h1>
-        </div>
-        <div className="match-info">
-          <div className="battle-mode" role="group" aria-label="Game mode">
-            <a href="/" aria-current={!practice ? 'page' : undefined}>
-              <Swords size={13} /> Monad
-            </a>
-            <a href="/practice" aria-current={practice ? 'page' : undefined}>
-              <Flag size={13} /> Practice
-            </a>
-          </div>
-          <span>
-            <Users size={14} /> {new Set(round.positions.map((p) => p.id)).size}{' '}
-            {practice ? 'commanders' : 'connected commander'}
-          </span>
-          <span className="status-dot">
-            {awaitingSettlement
-              ? resolving
-                ? winner
-                  ? 'LAST ARMY STANDING'
-                  : 'STALEMATE'
-                : 'AWAITING LIVE CLOSE'
-              : !practice && !visibleChainRound
-                ? lobby
-                  ? entryOpen
-                    ? 'DEPLOYMENT OPEN'
-                    : 'DEPLOYMENT CLOSED'
-                  : 'BATTLE IN PROGRESS'
-                : lobby
-                  ? entryOpen
-                    ? 'DEPLOYMENT OPEN'
-                    : 'WAITING FOR OPENING MARK'
-                  : !tradeReady
-                    ? practice
-                      ? 'CONNECTING PRICE FEED'
-                      : chain.stale
-                        ? 'MONAD RECONNECTING'
-                        : 'WAITING FOR OPERATOR MARK'
-                    : finished
-                      ? 'BATTLE ENDED'
-                      : paused
-                        ? 'PAUSED'
-                        : 'BATTLE IN PROGRESS'}
-          </span>
-        </div>
-      </section>
       <section className="market-bar" aria-label="Live markets">
         <div
           className="market-tabs"
@@ -1170,7 +1157,7 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
                 {position && lobby
                   ? 'Reserved for opening mark'
                   : position
-                    ? `${practice ? 'Live PnL' : finished ? 'Claimable PnL' : 'Operator mark PnL'} - ${positionRoi >= 0 ? '+' : ''}${positionRoi.toFixed(2)}% return`
+                    ? `${practice ? 'Live PnL' : finished ? 'Claimable PnL' : quoteFresh ? 'Coinbase estimate' : 'Operator mark PnL'} - ${positionRoi >= 0 ? '+' : ''}${positionRoi.toFixed(2)}% return`
                     : mine
                       ? 'Realized PnL'
                       : 'Waiting for deployment'}
@@ -1216,7 +1203,11 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
                 Margin <b>{position ? money(position.size) : '--'}</b>
               </span>
               <span>
-                {finished && !practice ? 'Claimable' : 'Cash out'}{' '}
+                {finished && !practice
+                  ? 'Claimable'
+                  : !practice
+                    ? 'Est. return'
+                    : 'Cash out'}{' '}
                 <b>{position ? money(liveCashout) : '--'}</b>
               </span>
               <span>
@@ -1243,106 +1234,87 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
               </span>
             </div>
           </div>
-          <div className="arena-controls">
-            {!practice ? (
-              <>
-                <div className="eyebrow">
-                  MONAD ROUNDS <span>30 SECONDS</span>
-                </div>
-                <div className="duration-label">
-                  <span>Ambient crew</span>
-                  <b>
-                    {bias.long} L / {bias.short} S
-                  </b>
-                </div>
-                <div className="duration-label">
-                  <span>Operator mark</span>
-                  <b>
-                    {chain.current?.markAt
-                      ? `${Math.max(0, Math.floor(chain.now - chain.current.markAt))}s ago`
-                      : 'Pending'}
-                  </b>
-                </div>
-                <button
-                  className="battle-wallet"
-                  disabled={!!position && !finished && !chain.pending.length}
-                  onClick={() => chain.setSelected(undefined)}
-                >
-                  Watch latest round
-                </button>
-                {chain.pending.map((r) => (
-                  <button
-                    className="battle-wallet"
-                    key={String(r.id)}
-                    disabled={!!chain.busy}
-                    onClick={() =>
-                      void chain.run('Payout claim', () => chain.claim(r))
+          {(practice || chain.pending.length > 0) && (
+            <div className="arena-controls">
+              {!practice ? (
+                <>
+                  {chain.pending.map((r) => (
+                    <button
+                      className="battle-wallet"
+                      key={String(r.id)}
+                      disabled={!!chain.busy}
+                      onClick={() =>
+                        void chain.run('Payout claim', () => chain.claim(r))
+                      }
+                    >
+                      <Flag size={14} /> Claim {r.market} #{String(r.id)}
+                    </button>
+                  ))}
+                </>
+              ) : (
+                <>
+                  <div className="eyebrow">
+                    MATCH CONTROL{' '}
+                    <span>{live ? 'LIVE MARKET' : 'PRACTICE'}</span>
+                  </div>
+                  <select
+                    className="mode-select"
+                    aria-label="Price mode"
+                    value={round.mode}
+                    disabled={!!position || !entryOpen}
+                    onChange={(e) =>
+                      restart(round.market, e.target.value as Round['mode'])
                     }
                   >
-                    <Flag size={14} /> Claim {r.market} #{String(r.id)}
-                  </button>
-                ))}
-              </>
-            ) : (
-              <>
-                <div className="eyebrow">
-                  MATCH CONTROL <span>{live ? 'LIVE MARKET' : 'PRACTICE'}</span>
-                </div>
-                <select
-                  className="mode-select"
-                  aria-label="Price mode"
-                  value={round.mode}
-                  disabled={!!position || !entryOpen}
-                  onChange={(e) =>
-                    restart(round.market, e.target.value as Round['mode'])
-                  }
-                >
-                  <option value="live">Live Coinbase prices</option>
-                  <option value="simulation">Practice scenarios</option>
-                </select>
-                <div className="sim-row">
-                  {!live && (
-                    <select
-                      aria-label="Market scenario"
-                      value={scenario}
-                      onChange={(e) => setScenario(e.target.value as Scenario)}
-                      disabled={finished}
+                    <option value="live">Live Coinbase prices</option>
+                    <option value="simulation">Practice scenarios</option>
+                  </select>
+                  <div className="sim-row">
+                    {!live && (
+                      <select
+                        aria-label="Market scenario"
+                        value={scenario}
+                        onChange={(e) =>
+                          setScenario(e.target.value as Scenario)
+                        }
+                        disabled={finished}
+                      >
+                        <option value="battle">Volatile market</option>
+                        <option value="rally">Long rally</option>
+                        <option value="selloff">Short takeover</option>
+                        <option value="flat">Flat market</option>
+                      </select>
+                    )}
+                    {live && (
+                      <span className="live-mark-label">
+                        {quoteFresh
+                          ? `Coinbase trade #${quote.blockNumber.toLocaleString()}`
+                          : 'Waiting for fresh Coinbase price'}
+                      </span>
+                    )}
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      disabled={finished || live || lobby}
+                      title={paused ? 'Resume round' : 'Pause round'}
+                      aria-label={paused ? 'Resume round' : 'Pause round'}
+                      onClick={() => setPaused(!paused)}
                     >
-                      <option value="battle">Volatile market</option>
-                      <option value="rally">Long rally</option>
-                      <option value="selloff">Short takeover</option>
-                      <option value="flat">Flat market</option>
-                    </select>
-                  )}
-                  {live && (
-                    <span className="live-mark-label">
-                      {quoteFresh
-                        ? `Coinbase trade #${quote.blockNumber.toLocaleString()}`
-                        : 'Waiting for fresh Coinbase price'}
-                    </span>
-                  )}
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    disabled={finished || live || lobby}
-                    title={paused ? 'Resume round' : 'Pause round'}
-                    aria-label={paused ? 'Resume round' : 'Pause round'}
-                    onClick={() => setPaused(!paused)}
-                  >
-                    {paused ? <Play /> : <Pause />}
-                  </Button>
-                </div>
-                <div className="duration-label">
-                  <span>Round duration</span>
-                  <b>30 seconds</b>
-                </div>
-                <div className="duration-label">
-                  <span>{lobby ? 'Entry window' : 'Between rounds'}</span>
-                  <b>{lobby ? time(breakRemaining) : '10 seconds'}</b>
-                </div>
-              </>
-            )}
-          </div>
+                      {paused ? <Play /> : <Pause />}
+                    </Button>
+                  </div>
+                  <div className="duration-label">
+                    <span>Round duration</span>
+                    <b>30 seconds</b>
+                  </div>
+                  <div className="duration-label">
+                    <span>{lobby ? 'Entry window' : 'Between rounds'}</span>
+                    <b>{lobby ? time(breakRemaining) : '10 seconds'}</b>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
         </aside>
       </div>
       <div className="momentum-band">
