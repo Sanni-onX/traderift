@@ -4,7 +4,7 @@ Track: Onchain Finance & Trading
 
 ## Links
 
-- Live demo: https://web-production-03b54.up.railway.app/
+- Live demo: https://traderift.up.railway.app/
 - Source: https://github.com/Sanni-onX/traderift
 - Monad testnet arena: https://testnet.monadvision.com/address/0xfd2839de36d048f7adea65a6a4507b81b4f6a6f5
 - Monad testnet token: https://testnet.monadvision.com/address/0x07ac30bd6ab41f91e47f0fbadb63ade4ce7edb6c
