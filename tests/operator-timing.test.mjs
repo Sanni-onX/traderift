@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   captureBoundaries,
+  nextFundedOpen,
   operatorAction,
   OPERATOR_GAS,
   ROUND_GAS_BUDGET,
@@ -11,6 +12,14 @@ const make = () => ({
   closesAt: 130,
   openPrice: 0n,
   closePrice: 0n,
+});
+test('funded rounds align to a future fixed battlefield cycle', () => {
+  for (const now of [0, 2, 10, 25, 34, 39, 40, 77]) {
+    const open = nextFundedOpen(now);
+    assert.equal(open % 40, 10);
+    assert.ok(open - now >= 16);
+    assert.ok(open - now < 56);
+  }
 });
 test('scheduling budgets cover a full round, not just its opening transactions', () => {
   assert.equal(

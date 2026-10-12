@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   ambientCycle,
   claimValue,
-  marketBias,
+  neutralBias,
   projectAmbientBattle,
   projectBattle,
   selectRound,
@@ -22,21 +22,8 @@ const round: ChainRound = {
   longMargin: 30_000000n,
   shortMargin: 0n,
 };
-test('baseline conserves 100 troops, caps bias, and ignores invalid samples', () => {
-  for (const sample of [
-    [],
-    [1, 2],
-    [1, 2, 3],
-    [3, 2, 1],
-    [2, 2, 2],
-    [NaN, -1, 0],
-  ]) {
-    const bias = marketBias(sample);
-    assert.equal(bias.long + bias.short, 100);
-    assert.ok(bias.long >= 30 && bias.long <= 70);
-  }
-  assert.equal(marketBias([1, 2, 3]).long, 70);
-  assert.equal(marketBias([3, 2, 1]).long, 30);
+test('ambient sides start at an even 50/50 split', () => {
+  assert.deepEqual(neutralBias, { long: 50, short: 50 });
 });
 test('Coinbase changes visuals but never the authoritative midpoint or payout', () => {
   const held = [30_000000n, true, false] as const;

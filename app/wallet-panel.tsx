@@ -13,6 +13,7 @@ type WalletView = Pick<
   | 'error'
   | 'run'
   | 'fund'
+  | 'fundAndAuthorize'
   | 'withdraw'
   | 'mint'
   | 'authorize'
@@ -105,9 +106,13 @@ export function WalletPanel({
         <div className="wallet-actions">
           <button
             disabled={blocked}
-            onClick={() => void chain.run('Deposit', () => chain.fund(amount))}
+            onClick={() =>
+              void chain.run('Vault & one-tap setup', () =>
+                chain.fundAndAuthorize(amount, stake),
+              )
+            }
           >
-            Approve & deposit
+            Approve, deposit & enable one-tap
           </button>
           <button
             disabled={blocked}
@@ -150,13 +155,13 @@ export function WalletPanel({
           </span>
         </div>
         <small className="wallet-warning">
-          One-hour authorization. Session key stays in this tab. Testnet funds
-          only.
+          One-hour authorization. Session key survives reloads in this tab.
+          Testnet funds only.
         </small>
         {!chain.relayReady && (
           <p className="validation">
-            One-tap relayer is unavailable. You can still enter and retreat by
-            signing each transaction.
+            One-tap relayer is unavailable. Entries are paused until it
+            recovers.
           </p>
         )}
         <div className="wallet-actions">

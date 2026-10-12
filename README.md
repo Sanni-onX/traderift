@@ -12,7 +12,7 @@ Long/Short price predictions played as a 3D Thundersteppe battle with Storm Cors
 
 ## Armies and Bias
 
-The Monad battlefield always has 100 ambient soldiers. A pre-opening 60-second tape in the browser allocates these 30-70 per side from net price movement divided by the observed price range. Less than three valid samples produces 50/50. The split locks when the round opens; joining a running round only uses available pre-opening samples. This is a visual momentum heuristic, not a prediction guarantee or settlement input. Browsers with different observation histories can have different ambient splits; a shared server bias snapshot is a future improvement.
+The Monad battlefield starts with 50 long and 50 short ambient soldiers. No pre-opening market-bias signal changes that split. Confirmed stakes add soldiers to the chosen side; troop count never determines the financial winner.
 
 Contract-confirmed long and short margin totals add reinforcements at **1 tUSD = 1 soldier**. Retreat reduces that side's committed troops; claims do not rewrite the historical deployed totals. Whole-tUSD stakes are offered by the UI. The renderer caps visible units at 500 per side for performance; economic exposure has no renderer cap.
 
@@ -22,13 +22,13 @@ Army size changes spectacle, not proportional endurance or advantage. Price vers
 
 1. Open `/`, connect an EVM wallet and switch to Monad testnet (chain ID 10143).
 2. Open the wallet panel, obtain public-mint test tUSD, and approve/deposit it into the vault. The wallet needs test MON for setup transactions.
-3. Authorize a one-hour session with a per-round cap equal to the selected stake and a budget of 90 such entries. The session key stays only in this tab. Refreshing, disconnecting, or changing wallet/network invalidates local session access. Revoke or authorize again as needed. While the server relayer is funded, subsequent entries and retreats need one tap and no wallet prompt.
-4. BTC/ETH/MON each cycle through a ten-second deployment lobby and a thirty-second battle even with no players. Empty rounds are Coinbase-driven visuals and cost no Monad gas. During a lobby, choose a side and stake, then **Deploy next round**. A signed request queues the funded Monad lobby, and the tab submits the bid when that chain lobby is confirmed. Without a valid session, the wallet prompts for the request message and entry transaction. Late mined entries may revert. Entries are closed after the chain opening deadline.
+3. **Approve, deposit & enable one-tap** in the wallet panel performs the setup transactions, including a one-hour scoped session with a per-round cap equal to the selected stake and a budget of 90 such entries. The testnet session key stays in this tab's session storage across reloads; disconnecting, changing account/network, revoking, or expiry requires a new authorization. Entries and retreats then need one tap and no wallet prompt.
+4. BTC/ETH/MON each cycle through a ten-second deployment lobby and a thirty-second battle even with no players. Empty rounds are Coinbase-driven visuals and cost no Monad gas. Choose a side and stake, then **Queue next battle**. The funded onchain round is scheduled for a future fixed battle boundary, so joining never restarts the current fight. The tab submits the bid through the relayer when the chain round is confirmed. Entries close at the chain opening deadline; a failed or missing one-tap session pauses entry instead of opening a wallet signing flow.
 5. During the 30-second battle, retreat when the operator mark is at most two seconds old. Displayed cash-out is the contract preview, not a promise of execution at that amount. Mark changes and confirmation timing affect the final returned amount.
 6. A held winning position returns **1.97x total stake**, a loser returns zero, and an exact opening/closing tie returns 0.97x. Claim transfers the result into vault credit; withdraw moves available credit back to the wallet. The battlefield advances to subsequent rounds whether or not a prior payout is claimed.
 7. Missing timely opening/closing marks allow permissionless cancellation and full-margin refunds after the five-second timeout. The game exposes claims/refunds in the command panel and retains public unclaimed round IDs in this browser. Contract funds remain claimable independently of that cache.
 
-Session entry/retreat requires a configured, funded server relayer. `/api/relay` GET reports availability without exposing keys. When unavailable, the game uses direct wallet signing and disables session authorization. It never silently substitutes a paper trade or retries a signed entry through another route.
+Session entry/retreat requires a configured, funded server relayer. `/api/relay` GET reports availability without exposing keys. When unavailable, entries pause; the game never silently falls back to a wallet transaction or paper trade. Claims still require a wallet transaction under the current deployed contract, but never hold up the battlefield clock.
 
 ## Deployed Contracts
 
@@ -76,7 +76,7 @@ The operator loads local `.env` if present. `TRADERIFT_OPERATOR_SITE_URL` select
 
 Only funded, signed player requests trigger _onchain_ rounds. Each browser renders synchronized empty visual rounds between them. The D1 queue checks wallet/session ownership, vault credit, scoped session limits, 90-second expiry, and a 40-second per-wallet/market cooldown. Operator polling and acknowledgements are authenticated by the deployed oracle wallet; its private key is never uploaded. Acknowledgements bind their body to the signature and require confirmed chain rounds. An idle operator makes **zero chain writes**. Unentered requested rounds incur one creation transaction but no open/mark/close writes and expire locally without a fabricated financial result. Funded rounds still need paid fresh marks because the existing contract requires a mark no older than two seconds for retreat. Removing those writes requires a contract redesign with signed cash-out quotes.
 
-Independent Coinbase WebSocket and REST collectors preserve boundary observations while transaction requests wait. Reconnection guards recursive socket errors. Last-trade prices are not assumed to represent new trades every second. Scheduling includes two seconds of inclusion allowance around the ten-second deployment target; the UI displays the actual chain deadline. Recent round state is loaded with a multicall. The operator must run persistently; it is not a browser task or a Cloudflare request handler.
+Independent Coinbase WebSocket and REST collectors preserve boundary observations while transaction requests wait. Reconnection guards recursive socket errors. Last-trade prices are not assumed to represent new trades every second. Funded rounds open on the shared 40-second clock with at least 16 seconds of scheduling allowance; entry may confirm before the visible ten-second lobby. Recent round state is loaded with a multicall. The operator must run persistently; it is not a browser task or a Cloudflare request handler.
 
 Monad charges the full submitted gas limit ([official gas pricing](https://docs.monad.xyz/developer-essentials/gas-pricing), checked 2026-10-12). At the observed 102 MON-gwei, a 65,000-gas mark costs 0.00663 MON versus 0.0255 MON for the old 250,000-gas ceiling. A conservative single-market full-round budget is about 0.228 MON, not a measured bill or uptime guarantee. Gas ceilings pass local contract tests; the new player-triggered financial entry/retreat/settlement still needs a funded user walkthrough. Late or missing boundary prices refund stakes, never substitute a later price. The system clock must agree with chain time within two seconds at startup.
 
@@ -95,7 +95,7 @@ The current public Site uses Vinext/Cloudflare and its D1 friends board. GitHub 
 
 - `app/page.tsx`, `app/practice/page.tsx`: shared battlefield layout and separate modes.
 - `app/wallet-panel.tsx`, `lib/use-chain-arena.ts`: wallet, vault, session, polling, transactions and claims.
-- `lib/chain-battle.ts`: contract-to-scene projection, visual bias and authoritative settlement helpers.
+- `lib/chain-battle.ts`: contract-to-scene projection, even ambient armies and authoritative settlement helpers.
 - `app/battlefield.tsx`, `app/corsair-units.ts`, `app/battle-environment.ts`, `lib/combat.ts`: 3D scenery, units and price-driven combat.
 - `lib/use-markets.ts`, `lib/markets.ts`, `app/api/markets/`: Coinbase feed, freshness and fallback.
 - `lib/arena.ts`, `lib/use-demo.ts`, `app/api/demo/`, `db/`, `drizzle/`: isolated Practice simulation and guest scores.

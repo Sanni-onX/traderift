@@ -13,6 +13,7 @@ import { nonceManager, privateKeyToAccount } from 'viem/accounts';
 import { monadTestnet } from 'viem/chains';
 import {
   captureBoundaries,
+  nextFundedOpen,
   operatorAction,
   OPERATOR_GAS,
   ROUND_GAS_BUDGET,
@@ -278,9 +279,9 @@ async function tick(market) {
     if (!reserved.length) return;
     // Durable claims prevent a crash from spending again on the same request.
     for (const r of reserved) handled.set(r.id, r.expires_at);
-    // Two seconds of inclusion allowance; approximately ten seconds remain
-    // after the scheduling transaction confirms. Never extend an open round.
-    const opensAt = Math.floor(Date.now() / 1000) + 12;
+    // Paid rounds share the same public 10/30 battlefield clock. Entry can
+    // confirm ahead of the visible lobby without restarting the current fight.
+    const opensAt = nextFundedOpen(Math.floor(Date.now() / 1000));
     const receipt = await send('createRound', [
       stringToHex(market, { size: 32 }),
       BigInt(opensAt),

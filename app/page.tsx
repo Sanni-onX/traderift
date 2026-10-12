@@ -29,11 +29,9 @@ import { useDemo } from '@/lib/use-demo';
 import { useChainArena } from '@/lib/use-chain-arena';
 import {
   ambientCycle,
-  marketBias,
   neutralBias,
   projectAmbientBattle,
   projectBattle,
-  type Bias,
 } from '@/lib/chain-battle';
 import { WalletPanel } from './wallet-panel';
 import { EMPTY_STATS, type CombatStats } from '@/lib/combat';
@@ -108,18 +106,11 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
   const [market, setMarket] = useState<Market>('BTC');
   const chain = useChainArena(!practice, market);
   const battlefieldNow = hydrated ? chain.now : 0;
-  const lastOnchainClose = Math.max(
-    0,
-    ...chain.rounds
-      .filter(
-        (r) =>
-          r.market === market &&
-          r.closePrice > 0n &&
-          r.closesAt <= battlefieldNow,
-      )
-      .map((r) => r.closesAt),
-  );
-  const ambient = ambientCycle(battlefieldNow, lastOnchainClose);
+  const ambient = ambientCycle(battlefieldNow);
+  const visibleChainRound =
+    chain.current && battlefieldNow >= chain.current.opensAt - 10
+      ? chain.current
+      : undefined;
   const ambientOpen = useRef<{ id: string; price: number }>({
     id: '',
     price: 0,
@@ -135,9 +126,9 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
     ambientOpen.current.price = quotes[market]!.price;
   const round = practice
     ? paperRound
-    : chain.current
+    : visibleChainRound
       ? projectBattle(
-          chain.current,
+          visibleChainRound,
           market,
           battlefieldNow,
           quotes[market]?.price ?? 0,
@@ -148,34 +139,9 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
           battlefieldNow,
           quotes[market]?.price ?? 0,
           ambientOpen.current.price,
-          lastOnchainClose,
         );
   const [walletOpen, setWalletOpen] = useState(false);
-  const tape = useRef<Partial<Record<Market, { at: number; price: number }[]>>>(
-    {},
-  );
-  const biases = useRef(new Map<string, Bias>());
-  useEffect(() => {
-    for (const pair of MARKETS) {
-      const quote = quotes[pair];
-      if (!freshQuote(quote, Date.now())) continue;
-      const samples = tape.current[pair] ?? [];
-      if (samples[samples.length - 1]?.at !== quote.tradeAt)
-        samples.push({ at: quote.tradeAt, price: quote.price });
-      tape.current[pair] = samples
-        .filter((s) => s.at >= Date.now() - 60000)
-        .slice(-600);
-    }
-  }, [quotes]);
-  let bias = biases.current.get(round.id) ?? neutralBias;
-  if (!practice && (round.phase === 'lobby' || !biases.current.has(round.id))) {
-    bias = marketBias(
-      (tape.current[market] ?? [])
-        .filter((s) => s.at < round.entryDeadline)
-        .map((s) => s.price),
-    );
-    biases.current.set(round.id, bias);
-  }
+  const bias = neutralBias;
   const quoteRef = useRef(quotes);
   quoteRef.current = quotes;
   const [combat, setCombat] = useState<CombatStats>(EMPTY_STATS);
@@ -187,17 +153,17 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
     lobby &&
     (now || Date.now()) < round.entryDeadline &&
     (practice ||
-      (!!chain.current &&
-        !chain.current.cancelled &&
+      (!!visibleChainRound &&
+        !visibleChainRound.cancelled &&
         !chain.stale &&
         !chain.error));
   const tradeReady = !practice
-    ? !!chain.current &&
+    ? !!visibleChainRound &&
       !chain.stale &&
       !chain.error &&
       (lobby
         ? entryOpen
-        : round.open > 0 && chain.now - chain.current.markAt <= 2)
+        : round.open > 0 && chain.now - visibleChainRound.markAt <= 2)
     : lobby
       ? entryOpen
       : !live || (quoteFresh && round.open > 0);
@@ -297,10 +263,11 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
     ? totals(round)
     : {
         long:
-          bias.long + Math.floor(Number(chain.current?.longMargin ?? 0n) / 1e6),
+          bias.long +
+          Math.floor(Number(visibleChainRound?.longMargin ?? 0n) / 1e6),
         short:
           bias.short +
-          Math.floor(Number(chain.current?.shortMargin ?? 0n) / 1e6),
+          Math.floor(Number(visibleChainRound?.shortMargin ?? 0n) / 1e6),
       };
   const lastCounts = useRef(counts);
   const change = round.open > 0 ? (round.price / round.open - 1) * 100 : 0;
@@ -339,7 +306,7 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
   );
   const awaitingSettlement = !finished && round.elapsed >= round.duration;
   const waitingForRound = !practice && !chain.current;
-  const canPrepare = !practice && waitingForRound && lobby && !chain.queued;
+  const canPrepare = !practice && waitingForRound && !chain.queued;
   if (round.phase === 'lobby' || round.phase === 'battle') {
     lastCounts.current = counts;
   }
@@ -477,6 +444,10 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
         setWalletOpen(true);
         return;
       }
+      if (!chain.sessionReady) {
+        setWalletOpen(true);
+        return;
+      }
       void chain.run(waitingForRound ? 'Preparing round' : 'Deployment', () =>
         waitingForRound
           ? chain.requestRound(side, amount)
@@ -508,8 +479,9 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
         (finished || chain.pending.some((r) => r.id === chain.current?.id))
       )
         void chain.run('Payout claim', () => chain.claim(chain.current!));
-      else
+      else if (chain.sessionReady)
         void chain.run('Retreat', () => chain.trade('retreat', side, amount));
+      else setWalletOpen(true);
       return;
     }
     if (!tradeReady || awaitingSettlement) return;
@@ -543,7 +515,11 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
         setNotice('Wait for your deployment before changing arenas.');
         return;
       }
-      if (position && !finished) return;
+      if (
+        (position && !finished) ||
+        (chain.position?.[0] && !chain.current?.closePrice)
+      )
+        return;
       setMarket(market);
       chain.setSelected(undefined);
       setCombat(EMPTY_STATS);
@@ -713,12 +689,14 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
                   ? 'LAST ARMY STANDING'
                   : 'STALEMATE'
                 : 'AWAITING LIVE CLOSE'
-              : !practice && !chain.current
+              : !practice && !visibleChainRound
                 ? chain.queued
                   ? 'PREPARING ROUND'
-                  : lobby
-                    ? 'NEXT DEPLOYMENT OPEN'
-                    : 'BATTLE IN PROGRESS'
+                  : chain.current
+                    ? 'NEXT BATTLE RESERVED'
+                    : lobby
+                      ? 'NEXT DEPLOYMENT OPEN'
+                      : 'BATTLE IN PROGRESS'
                 : lobby
                   ? entryOpen
                     ? 'DEPLOYMENT OPEN'
@@ -748,7 +726,10 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
               key={m}
               aria-pressed={round.market === m}
               disabled={
-                practice ? !!position || !entryOpen : !!position && !finished
+                practice
+                  ? !!position || !entryOpen
+                  : (!!position && !finished) ||
+                    (!!chain.position?.[0] && !chain.current?.closePrice)
               }
               onClick={() => restart(m)}
               className={round.market === m ? 'active' : ''}
@@ -1024,9 +1005,9 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
                     chain.message ||
                     (waitingForRound
                       ? chain.queued
-                        ? 'Preparing your Monad lobby. No stake has been taken yet.'
+                        ? 'Preparing your next Monad entry. No stake has moved yet.'
                         : chain.operatorOnline
-                          ? 'Battlefield is live. Queue a funded entry during deployment.'
+                          ? 'Battlefield continues. Queue a funded entry for the next battle.'
                           : chain.operatorReason
                       : undefined) ||
                     chain.busy ||
@@ -1177,24 +1158,26 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
                   ? chain.busy.toUpperCase()
                   : !practice && chain.queued
                     ? 'PREPARING ROUND'
-                    : !practice && waitingForRound && lobby
-                      ? 'DEPLOY NEXT ROUND'
-                      : !practice &&
-                          position &&
-                          (finished ||
-                            chain.pending.some(
-                              (r) => r.id === chain.current?.id,
-                            ))
-                        ? 'CLAIM PAYOUT / REFUND'
-                        : position
-                          ? lobby
-                            ? practice
-                              ? 'CANCEL DEPLOYMENT'
-                              : 'DEPLOYMENT CONFIRMED'
-                            : 'RETREAT & CASH OUT'
-                          : entryOpen
-                            ? 'DEPLOY YOUR CORSAIRS'
-                            : 'ENTRY LOCKED'}{' '}
+                    : !practice && !chain.sessionReady
+                      ? 'ENABLE ONE-TAP SESSION'
+                      : !practice && waitingForRound
+                        ? 'QUEUE NEXT BATTLE'
+                        : !practice &&
+                            position &&
+                            (finished ||
+                              chain.pending.some(
+                                (r) => r.id === chain.current?.id,
+                              ))
+                          ? 'CLAIM PAYOUT / REFUND'
+                          : position
+                            ? lobby
+                              ? practice
+                                ? 'CANCEL DEPLOYMENT'
+                                : 'DEPLOYMENT CONFIRMED'
+                              : 'RETREAT & CASH OUT'
+                            : entryOpen
+                              ? 'DEPLOY YOUR CORSAIRS'
+                              : 'ENTRY LOCKED'}{' '}
               {!position && entryOpen && <ArrowUpRight size={18} />}
             </Button>
             {!position && !validAmount && (
@@ -1744,6 +1727,7 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
             error: chain.error,
             run: chain.run,
             fund: chain.fund,
+            fundAndAuthorize: chain.fundAndAuthorize,
             withdraw: chain.withdraw,
             mint: chain.mint,
             authorize: chain.authorize,

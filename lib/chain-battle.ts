@@ -18,19 +18,6 @@ export type HeldPosition = readonly [bigint, boolean, boolean];
 export type Bias = { long: number; short: number };
 export const neutralBias: Bias = { long: 50, short: 50 };
 
-// Visual allocation only. A larger crew never changes payout or combat strength.
-export function marketBias(prices: readonly number[]): Bias {
-  const samples = prices.filter((p) => Number.isFinite(p) && p > 0);
-  if (samples.length < 3) return neutralBias;
-  const range = Math.max(...samples) - Math.min(...samples);
-  const move = samples[samples.length - 1] - samples[0];
-  const long =
-    range > 0
-      ? Math.round(50 + 20 * Math.max(-1, Math.min(1, move / range)))
-      : 50;
-  return { long, short: 100 - long };
-}
-
 export function selectRound(
   rounds: ChainRound[],
   market: Market,

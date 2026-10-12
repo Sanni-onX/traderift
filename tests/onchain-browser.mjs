@@ -16,6 +16,7 @@ import {
   sessionTypes,
 } from '../lib/onchain.ts';
 import { requestDomain, requestTypes } from '../lib/round-request.mjs';
+import { nextFundedOpen } from '../lib/operator-timing.mjs';
 
 await mkdir('outputs', { recursive: true });
 const browser = await chromium.launch({
@@ -250,7 +251,7 @@ try {
         true,
       );
       requestCount++;
-      nextOpens = Math.floor(Date.now() / 1000) + 10;
+      nextOpens = nextFundedOpen(Math.floor(Date.now() / 1000));
       await route.fulfill({
         status: 201,
         json: { id: 'test-request', expiresAt: body.expiresAt },
@@ -305,17 +306,42 @@ try {
     await dialog
       .getByRole('button', { name: 'Connect wallet', exact: true })
       .click();
-    await dialog.getByRole('button', { name: 'Approve & deposit' }).click();
     await dialog
-      .getByText('Deposit confirmed on Monad.', { exact: true })
-      .waitFor();
+      .getByRole('button', { name: 'Approve, deposit & enable one-tap' })
+      .click();
+    await dialog
+      .getByText('Vault & one-tap setup confirmed on Monad.', { exact: true })
+      .waitFor()
+      .catch(async (error) => {
+        console.log(await dialog.innerText());
+        console.log(errors);
+        throw error;
+      });
     assert.equal(
       await dialog.locator('.wallet-balances').first().innerText(),
       'Vault\n100.00 tUSD\nWallet\n0.00 tUSD',
     );
-    await dialog.getByRole('button', { name: 'Authorize session' }).click();
     await dialog.getByText('Ready', { exact: true }).waitFor();
     await dialog.getByRole('button', { name: 'Return to battlefield' }).click();
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page
+      .getByRole('button', { name: 'Connect wallet', exact: true })
+      .first()
+      .click();
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: 'Connect wallet', exact: true })
+      .click();
+    await page
+      .getByRole('dialog')
+      .getByText('Ready', { exact: true })
+      .waitFor();
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: 'Return to battlefield' })
+      .click();
+    const walletTransactionsAfterSetup = txCounter;
+    opens = Math.floor(Date.now() / 1000) + 9;
     await page.getByRole('button', { name: 'DEPLOY YOUR CORSAIRS' }).click();
     await page.getByRole('button', { name: 'DEPLOYMENT CONFIRMED' }).waitFor();
     assert.equal(
@@ -325,6 +351,11 @@ try {
       true,
     );
     assert.equal(credit, 75_000000n);
+    assert.equal(
+      txCounter,
+      walletTransactionsAfterSetup,
+      'round entry must use the relayer',
+    );
     await page.waitForFunction(
       () => Number(document.querySelector('canvas')?.dataset.longAlive) === 75,
     );
@@ -387,7 +418,7 @@ try {
       () => document.querySelector('.deploy-button')?.disabled === true,
     );
     opens = Math.floor(Date.now() / 1000) - 31;
-    nextOpens = Math.floor(Date.now() / 1000) + 45;
+    nextOpens = Math.floor(Date.now() / 1000) + 18;
     close = 84010_00000000n;
     await page.waitForFunction(
       () => document.querySelector('main')?.dataset.roundId === 'monad-2',
@@ -428,11 +459,15 @@ try {
     await page.screenshot({
       path: `outputs/operator-waiting-${viewport.width}.png`,
     });
-    await page.getByRole('button', { name: 'DEPLOY NEXT ROUND' }).click();
-    await page.waitForFunction(
-      () => document.querySelector('main')?.dataset.roundId === 'monad-2',
+    await page.getByRole('button', { name: 'QUEUE NEXT BATTLE' }).click();
+    await page
+      .getByText('Deployment confirmed on Monad.', { exact: true })
+      .waitFor();
+    assert.notEqual(
+      await page.locator('main').getAttribute('data-round-id'),
+      'monad-2',
+      'signing an entry must not restart the visible battle',
     );
-    await page.getByRole('button', { name: 'DEPLOYMENT CONFIRMED' }).waitFor();
     assert.equal(requestCount, 1, 'one intent creates one signed request');
     assert.equal(
       nextHeld[0],
@@ -445,6 +480,12 @@ try {
         document.querySelector('.round-clock strong')?.textContent !== previous,
       countdown,
     );
+    await page.waitForFunction(
+      () => document.querySelector('main')?.dataset.roundId === 'monad-2',
+      undefined,
+      { timeout: 70000 },
+    );
+    await page.getByRole('button', { name: 'DEPLOYMENT CONFIRMED' }).waitFor();
     while (Math.floor(Date.now() / 1000) < nextOpens)
       await new Promise((resolve) => setTimeout(resolve, 100));
     nextOpen = 84000_00000000n;

@@ -46,6 +46,8 @@ type Provider = EIP1193Provider & {
     handler: (...args: unknown[]) => void,
   ) => void;
 };
+const sessionStorageKey = (player: Address) =>
+  `traderift-session:${arenaAddress?.toLowerCase()}:${player.toLowerCase()}`;
 
 export function useChainArena(enabled: boolean, market: Market) {
   const [address, setAddress] = useState<Address>();
@@ -332,6 +334,7 @@ export function useChainArena(enabled: boolean, market: Market) {
 
   const disconnect = useCallback(() => {
     generation.current++;
+    if (address) sessionStorage.removeItem(sessionStorageKey(address));
     key.current = null;
     setAddress(undefined);
     setSession(undefined);
@@ -340,7 +343,7 @@ export function useChainArena(enabled: boolean, market: Market) {
     setPositions({});
     setPreviews({});
     setSelected(undefined);
-  }, []);
+  }, [address]);
   useEffect(() => {
     if (!enabled || !window.ethereum) return;
     const provider = window.ethereum as Provider;
@@ -389,6 +392,11 @@ export function useChainArena(enabled: boolean, market: Market) {
     }
     if ((await window.ethereum.request({ method: 'eth_chainId' })) !== '0x279f')
       throw new Error('Switch to Monad testnet first.');
+    const stored = sessionStorage.getItem(sessionStorageKey(accounts[0]));
+    key.current =
+      stored && /^0x[0-9a-fA-F]{64}$/.test(stored)
+        ? privateKeyToAccount(stored as `0x${string}`)
+        : null;
     setAddress(accounts[0]);
     setMessage('Monad wallet connected.');
   }
@@ -476,7 +484,8 @@ export function useChainArena(enabled: boolean, market: Market) {
       throw new Error(
         'The gas relayer is not configured on this deployment. Direct wallet play is available.',
       );
-    const signer = privateKeyToAccount(generatePrivateKey());
+    const secret = generatePrivateKey();
+    const signer = privateKeyToAccount(secret);
     const max = units(amount);
     const version = generation.current;
     await send(arenaAddress!, arenaAbi, 'authorizeSession', [
@@ -485,14 +494,33 @@ export function useChainArena(enabled: boolean, market: Market) {
       max * 90n,
       BigInt(Math.floor(Date.now() / 1000) + 3600),
     ]);
-    if (version === generation.current) key.current = signer;
+    if (version === generation.current) {
+      key.current = signer;
+      sessionStorage.setItem(sessionStorageKey(address!), secret);
+    }
+  }
+  async function fundAndAuthorize(amount: string, stake: string) {
+    if (!relayReady)
+      throw new Error('One-tap relayer is unavailable. Try again shortly.');
+    await fund(amount);
+    if (!sessionReady) {
+      try {
+        await authorize(stake);
+      } catch (failure) {
+        throw new Error(
+          `Vault funded, but one-tap setup needs another authorization: ${failure instanceof Error ? failure.message : 'transaction failed'}`,
+        );
+      }
+    }
   }
   async function requestRound(side: 'long' | 'short', amount: string) {
-    if (!address || !window.ethereum || stale || error || queued)
+    if (!address || stale || error || queued)
       throw new Error('Connect and wait for fresh Monad state first.');
     const value = units(amount);
     if (value > credits)
       throw new Error('Deposit enough tUSD into your vault first.');
+    if (!sessionReady || session![1] < value || session![2] < value)
+      throw new Error('Enable or renew your one-tap session for this stake.');
     const health = (await fetch('/api/arena/request?status=1', {
       cache: 'no-store',
     }).then((r) => r.json())) as {
@@ -522,25 +550,7 @@ export function useChainArena(enabled: boolean, market: Market) {
         expiresAt: BigInt(expiresAt),
       },
     };
-    let signature;
-    if (sessionReady && session![1] >= value && session![2] >= value)
-      signature = await key.current!.signTypedData(typed);
-    else {
-      if (
-        (await window.ethereum.request({ method: 'eth_chainId' })) !== '0x279f'
-      )
-        throw new Error('Switch to Monad testnet first.');
-      const accounts = (await window.ethereum.request({
-        method: 'eth_accounts',
-      })) as Address[];
-      if (accounts[0]?.toLowerCase() !== address.toLowerCase())
-        throw new Error('Wallet account changed. Reconnect first.');
-      signature = await createWalletClient({
-        account: address,
-        chain: monadTestnet,
-        transport: custom(window.ethereum),
-      }).signTypedData(typed);
-    }
+    const signature = await key.current!.signTypedData(typed);
     if (
       requestContext.current.address !== address ||
       requestContext.current.market !== market
@@ -601,65 +611,56 @@ export function useChainArena(enabled: boolean, market: Market) {
     )
       throw new Error('Retreat needs a fresh operator mark during battle.');
     if (
-      sessionReady &&
-      (action === 'retreat' || (session![1] >= value && session![2] >= value))
-    ) {
-      const nonce = await publicClient.readContract({
-        address: arenaAddress!,
-        abi: arenaAbi,
-        functionName: 'nonces',
-        args: [address],
-      });
-      const signature =
-        action === 'enter'
-          ? await key.current!.signTypedData({
-              domain: sessionDomain(arenaAddress!),
-              types: { Entry: sessionTypes.Entry },
-              primaryType: 'Entry',
-              message: {
-                player: address,
-                roundId: current.id,
-                isLong: side === 'long',
-                amount: value,
-                nonce,
-              },
-            })
-          : await key.current!.signTypedData({
-              domain: sessionDomain(arenaAddress!),
-              types: { Retreat: sessionTypes.Retreat },
-              primaryType: 'Retreat',
-              message: { player: address, roundId: current.id, nonce },
-            });
-      const response = await fetch('/api/relay', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          action,
-          player: address,
-          roundId: String(current.id),
-          isLong: side === 'long',
-          amount: String(value),
-          nonce: String(nonce),
-          signature,
-        }),
-      });
-      const result = (await response.json()) as {
-        hash?: string;
-        error?: string;
-      };
-      if (!response.ok || !result.hash)
-        throw new Error(
-          result.error ||
-            'Relay failed. Check the transaction before retrying.',
-        );
-    } else
-      await send(
-        arenaAddress!,
-        arenaAbi,
+      !sessionReady ||
+      (action === 'enter' && (session![1] < value || session![2] < value))
+    )
+      throw new Error('Enable or renew your one-tap session for this stake.');
+    const nonce = await publicClient.readContract({
+      address: arenaAddress!,
+      abi: arenaAbi,
+      functionName: 'nonces',
+      args: [address],
+    });
+    const signature =
+      action === 'enter'
+        ? await key.current!.signTypedData({
+            domain: sessionDomain(arenaAddress!),
+            types: { Entry: sessionTypes.Entry },
+            primaryType: 'Entry',
+            message: {
+              player: address,
+              roundId: current.id,
+              isLong: side === 'long',
+              amount: value,
+              nonce,
+            },
+          })
+        : await key.current!.signTypedData({
+            domain: sessionDomain(arenaAddress!),
+            types: { Retreat: sessionTypes.Retreat },
+            primaryType: 'Retreat',
+            message: { player: address, roundId: current.id, nonce },
+          });
+    const response = await fetch('/api/relay', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
         action,
-        action === 'enter'
-          ? [current.id, side === 'long', value]
-          : [current.id],
+        player: address,
+        roundId: String(current.id),
+        isLong: side === 'long',
+        amount: String(value),
+        nonce: String(nonce),
+        signature,
+      }),
+    });
+    const result = (await response.json()) as {
+      hash?: string;
+      error?: string;
+    };
+    if (!response.ok || !result.hash)
+      throw new Error(
+        result.error || 'Relay failed. Check the transaction before retrying.',
       );
   }
   async function claim(round: ChainRound) {
@@ -705,6 +706,7 @@ export function useChainArena(enabled: boolean, market: Market) {
     stale,
     run,
     fund,
+    fundAndAuthorize,
     authorize,
     trade,
     claim,
@@ -720,6 +722,7 @@ export function useChainArena(enabled: boolean, market: Market) {
       send(arenaAddress!, arenaAbi, 'withdraw', [units(amount)]),
     revoke: async () => {
       await send(arenaAddress!, arenaAbi, 'revokeSession', []);
+      if (address) sessionStorage.removeItem(sessionStorageKey(address));
       key.current = null;
     },
   };
