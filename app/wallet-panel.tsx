@@ -144,7 +144,7 @@ export function WalletPanel({
             <b>
               {chain.sessionReady
                 ? chain.sessionBudget.toFixed(2)
-                : (Number(stake) * 10).toFixed(2)}{' '}
+                : (Number(stake) * 90).toFixed(2)}{' '}
               tUSD
             </b>
           </span>

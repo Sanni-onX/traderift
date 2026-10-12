@@ -35,22 +35,54 @@ export function selectRound(
   rounds: ChainRound[],
   market: Market,
   now: number,
-  pinned?: bigint,
+  _pinned?: bigint,
 ) {
   const expired = (r: ChainRound) =>
     !r.cancelled &&
     !r.closePrice &&
     ((!r.openPrice && now > r.opensAt + 5) || now > r.closesAt + 5);
-  // An abandoned round remains claimable, but must not trap the live arena.
-  const held = rounds.find((r) => r.id === pinned && r.market === market);
-  if (held && !expired(held)) return held;
-  return rounds
+  const live = rounds
     .filter(
       (r) =>
         r.market === market && !r.cancelled && !r.closePrice && !expired(r),
     )
     .sort((a, b) => a.opensAt - b.opensAt)
     .find((r) => now <= r.closesAt + 5);
+  return live;
+}
+
+export function ambientCycle(now: number, anchor = 0) {
+  const start = anchor + Math.floor((now - anchor) / 40) * 40;
+  return { start, opensAt: start + 10, closesAt: start + 40 };
+}
+
+export function projectAmbientBattle(
+  market: Market,
+  now: number,
+  livePrice: number,
+  openPrice: number,
+  anchor = 0,
+): Round {
+  const cycle = ambientCycle(now, anchor);
+  const lobby = now < cycle.opensAt;
+  return {
+    id: `ambient-${market}-${cycle.start}`,
+    number: (Math.floor(cycle.start / 40) % 1000) + 1,
+    market,
+    mode: 'live',
+    duration: 30,
+    elapsed: lobby ? 0 : Math.min(30, now - cycle.opensAt),
+    open: lobby ? 0 : openPrice,
+    price: livePrice,
+    entryDeadline: cycle.opensAt * 1000,
+    settled: false,
+    phase: lobby ? 'lobby' : 'battle',
+    quoteAt: 0,
+    momentum: 0,
+    lastBeat: 0,
+    positions: [],
+    events: [],
+  };
 }
 
 export function claimValue(round: ChainRound, held: HeldPosition): bigint {

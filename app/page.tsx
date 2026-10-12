@@ -28,8 +28,10 @@ import { useMarkets } from '@/lib/use-markets';
 import { useDemo } from '@/lib/use-demo';
 import { useChainArena } from '@/lib/use-chain-arena';
 import {
+  ambientCycle,
   marketBias,
   neutralBias,
+  projectAmbientBattle,
   projectBattle,
   type Bias,
 } from '@/lib/chain-battle';
@@ -105,15 +107,49 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
   const { quotes, now } = useMarkets();
   const [market, setMarket] = useState<Market>('BTC');
   const chain = useChainArena(!practice, market);
+  const battlefieldNow = hydrated ? chain.now : 0;
+  const lastOnchainClose = Math.max(
+    0,
+    ...chain.rounds
+      .filter(
+        (r) =>
+          r.market === market &&
+          r.closePrice > 0n &&
+          r.closesAt <= battlefieldNow,
+      )
+      .map((r) => r.closesAt),
+  );
+  const ambient = ambientCycle(battlefieldNow, lastOnchainClose);
+  const ambientOpen = useRef<{ id: string; price: number }>({
+    id: '',
+    price: 0,
+  });
+  const ambientId = `${market}-${ambient.start}`;
+  if (ambientOpen.current.id !== ambientId)
+    ambientOpen.current = { id: ambientId, price: 0 };
+  if (
+    battlefieldNow >= ambient.opensAt &&
+    !ambientOpen.current.price &&
+    freshQuote(quotes[market], now)
+  )
+    ambientOpen.current.price = quotes[market]!.price;
   const round = practice
     ? paperRound
-    : projectBattle(
-        chain.current,
-        market,
-        chain.now,
-        quotes[market]?.price ?? 0,
-        chain.position,
-      );
+    : chain.current
+      ? projectBattle(
+          chain.current,
+          market,
+          battlefieldNow,
+          quotes[market]?.price ?? 0,
+          chain.position,
+        )
+      : projectAmbientBattle(
+          market,
+          battlefieldNow,
+          quotes[market]?.price ?? 0,
+          ambientOpen.current.price,
+          lastOnchainClose,
+        );
   const [walletOpen, setWalletOpen] = useState(false);
   const tape = useRef<Partial<Record<Market, { at: number; price: number }[]>>>(
     {},
@@ -303,7 +339,7 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
   );
   const awaitingSettlement = !finished && round.elapsed >= round.duration;
   const waitingForRound = !practice && !chain.current;
-  const canPrepare = !practice && waitingForRound && !chain.queued;
+  const canPrepare = !practice && waitingForRound && lobby && !chain.queued;
   if (round.phase === 'lobby' || round.phase === 'battle') {
     lastCounts.current = counts;
   }
@@ -333,36 +369,6 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
       ? cashoutValue(position, round.price, round.elapsed, round.duration)
       : 0;
   const creditedPositions = useRef(new Set<string>());
-  useEffect(() => {
-    if (practice) return;
-    if (chain.selected !== undefined && chain.current?.id !== chain.selected) {
-      chain.setSelected(undefined);
-      return;
-    }
-    if (!chain.current) return;
-    if (chain.selected === undefined && !finished && !awaitingSettlement) {
-      chain.setSelected(chain.current.id);
-    } else if (
-      chain.selected === chain.current.id &&
-      finished &&
-      !position &&
-      (chain.current.cancelled ||
-        !winner ||
-        (winner === 'long' ? combat.shortAlive : combat.longAlive) === 0)
-    ) {
-      chain.setSelected(undefined);
-    }
-  }, [
-    practice,
-    chain.current?.id,
-    chain.selected,
-    finished,
-    awaitingSettlement,
-    !!position,
-    winner,
-    combat.longAlive,
-    combat.shortAlive,
-  ]);
   const validAmount =
     Number(amount) > 0 &&
     Number.isFinite(Number(amount)) &&
@@ -710,9 +716,9 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
               : !practice && !chain.current
                 ? chain.queued
                   ? 'PREPARING ROUND'
-                  : chain.operatorOnline
-                    ? 'AWAITING DEPLOYMENT'
-                    : 'OPERATOR UNAVAILABLE'
+                  : lobby
+                    ? 'NEXT DEPLOYMENT OPEN'
+                    : 'BATTLE IN PROGRESS'
                 : lobby
                   ? entryOpen
                     ? 'DEPLOYMENT OPEN'
@@ -822,21 +828,15 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
             </div>
             <div className="round-clock">
               <small>
-                {waitingForRound
-                  ? chain.queued
-                    ? 'PREPARING ROUND'
-                    : chain.operatorOnline
-                      ? 'AWAITING DEPLOYMENT'
-                      : 'OPERATOR UNAVAILABLE'
-                  : awaitingSettlement && !resolving
-                    ? 'CONFIRMING CLOSE'
-                    : lobby
-                      ? 'DEPLOYMENT CLOSES IN'
-                      : resolving
-                        ? winner
-                          ? 'FINAL ELIMINATION'
-                          : 'DRAW SETTLEMENT'
-                        : `ROUND ${round.number.toString().padStart(3, '0')}`}
+                {awaitingSettlement && !resolving
+                  ? 'CONFIRMING CLOSE'
+                  : lobby
+                    ? 'DEPLOYMENT CLOSES IN'
+                    : resolving
+                      ? winner
+                        ? 'FINAL ELIMINATION'
+                        : 'DRAW SETTLEMENT'
+                      : `ROUND ${round.number.toString().padStart(3, '0')}`}
               </small>
               <strong
                 className={
@@ -848,7 +848,7 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
                     : ''
                 }
               >
-                {waitingForRound || (awaitingSettlement && !resolving)
+                {awaitingSettlement && !resolving
                   ? '--:--'
                   : resolving
                     ? winner
@@ -863,7 +863,7 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
               <div className="clock-progress">
                 <i
                   style={{
-                    width: `${100 * (waitingForRound ? 0 : lobby ? Math.min(1, breakRemaining / BREAK_SECONDS) : resolving ? (winner ? (winner === 'long' ? combat.shortAlive / Math.max(1, visualCounts.short) : combat.longAlive / Math.max(1, visualCounts.long)) : 0) : 1 - round.elapsed / round.duration)}%`,
+                    width: `${100 * (lobby ? Math.min(1, breakRemaining / BREAK_SECONDS) : resolving ? (winner ? (winner === 'long' ? combat.shortAlive / Math.max(1, visualCounts.short) : combat.longAlive / Math.max(1, visualCounts.long)) : 0) : 1 - round.elapsed / round.duration)}%`,
                   }}
                 />
               </div>
@@ -1026,13 +1026,13 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
                       ? chain.queued
                         ? 'Preparing your Monad lobby. No stake has been taken yet.'
                         : chain.operatorOnline
-                          ? 'Ready for a player-triggered Monad round.'
+                          ? 'Battlefield is live. Queue a funded entry during deployment.'
                           : chain.operatorReason
                       : undefined) ||
                     chain.busy ||
                     chain.message ||
                     (!chain.current
-                      ? 'Waiting for scheduled Monad rounds'
+                      ? 'Empty rounds continue with live Coinbase prices.'
                       : `Round #${chain.current.id} / baseline ${bias.long} long : ${bias.short} short`)}
                 </small>
               </div>
@@ -1177,8 +1177,8 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
                   ? chain.busy.toUpperCase()
                   : !practice && chain.queued
                     ? 'PREPARING ROUND'
-                    : !practice && waitingForRound
-                      ? 'START ROUND & DEPLOY'
+                    : !practice && waitingForRound && lobby
+                      ? 'DEPLOY NEXT ROUND'
                       : !practice &&
                           position &&
                           (finished ||

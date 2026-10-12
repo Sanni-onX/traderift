@@ -388,46 +388,36 @@ try {
     );
     opens = Math.floor(Date.now() / 1000) - 31;
     nextOpens = Math.floor(Date.now() / 1000) + 45;
-    await page.evaluate(() => {
-      const previousCanvas = document.querySelector('canvas');
-      window.rotationAudit = [];
-      window.rotationObserver = new MutationObserver(() => {
-        if (document.querySelector('main')?.dataset.roundId === 'monad-2')
-          window.rotationAudit.push(Number(previousCanvas.dataset.shortAlive));
-      });
-      window.rotationObserver.observe(document.querySelector('main'), {
-        attributes: true,
-        attributeFilter: ['data-round-id'],
-      });
-    });
     close = 84010_00000000n;
-    await page.getByRole('button', { name: 'CLAIM PAYOUT / REFUND' }).waitFor();
-    await page.getByRole('button', { name: 'CLAIM PAYOUT / REFUND' }).click();
+    await page.waitForFunction(
+      () => document.querySelector('main')?.dataset.roundId === 'monad-2',
+    );
+    assert.equal(held[2], false, 'battle rotates before the player claims');
+    await page.getByRole('button', { name: 'Claim BTC #1' }).click();
     await page.waitForFunction(() =>
       document
         .querySelector('.chain-battle-status strong')
         ?.textContent.includes('124.25'),
     );
     assert.equal(credit, 124_250000n, 'Full winning return is 1.97x');
-    await page.waitForFunction(
-      () => document.querySelector('main')?.dataset.roundId === 'monad-2',
-    );
-    const audit = await page.evaluate(() => {
-      window.rotationObserver.disconnect();
-      return window.rotationAudit;
-    });
-    assert.ok(
-      audit.length && audit.every((alive) => alive === 0),
-      'Claiming must not replace a battlefield before elimination',
-    );
-    // Simulate an operator outage after the next lobby was pinned.
+    // An empty arena still cycles visually; claiming has no control over it.
     nextOpens = Math.floor(Date.now() / 1000) - 36;
-    await page.waitForFunction(
-      () => document.querySelector('main')?.dataset.roundId === 'waiting-BTC',
+    await page.waitForFunction(() =>
+      document
+        .querySelector('main')
+        ?.dataset.roundId?.startsWith('ambient-BTC-'),
     );
-    assert.equal(
-      await page.locator('.round-clock strong').innerText(),
-      '--:--',
+    const ambientRound = await page
+      .locator('main')
+      .getAttribute('data-round-id');
+    await page.waitForFunction(
+      (old) => document.querySelector('main')?.dataset.roundId !== old,
+      ambientRound,
+      { timeout: 45000 },
+    );
+    assert.match(
+      await page.locator('main').getAttribute('data-round-id'),
+      /^ambient-BTC-/,
     );
     await page.waitForFunction(
       () =>
@@ -438,8 +428,7 @@ try {
     await page.screenshot({
       path: `outputs/operator-waiting-${viewport.width}.png`,
     });
-    // Only a genuine scheduled chain round may restart the countdown.
-    await page.getByRole('button', { name: 'START ROUND & DEPLOY' }).click();
+    await page.getByRole('button', { name: 'DEPLOY NEXT ROUND' }).click();
     await page.waitForFunction(
       () => document.querySelector('main')?.dataset.roundId === 'monad-2',
     );
@@ -485,8 +474,8 @@ try {
         coinbaseStream: true,
         staleRetreatBlocked: true,
         claim: true,
-        eliminationBeforeRotation: true,
-        operatorOutageRecovery: true,
+        rotationWithoutClaim: true,
+        continuousEmptyRounds: true,
         playerTriggeredRound: true,
         canvasColors: colors,
       }),

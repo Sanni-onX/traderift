@@ -86,6 +86,7 @@ export function useChainArena(enabled: boolean, market: Market) {
     !!session &&
     session[0].toLowerCase() === key.current.address.toLowerCase() &&
     Number(session[3]) > now &&
+    session[2] > 0n &&
     relayReady;
   useEffect(() => {
     if (!enabled) return;
@@ -481,7 +482,7 @@ export function useChainArena(enabled: boolean, market: Market) {
     await send(arenaAddress!, arenaAbi, 'authorizeSession', [
       signer.address,
       max,
-      max * 10n,
+      max * 90n,
       BigInt(Math.floor(Date.now() / 1000) + 3600),
     ]);
     if (version === generation.current) key.current = signer;
@@ -660,7 +661,6 @@ export function useChainArena(enabled: boolean, market: Market) {
           ? [current.id, side === 'long', value]
           : [current.id],
       );
-    if (action === 'enter') setSelected(current.id);
   }
   async function claim(round: ChainRound) {
     if (!round.cancelled && !round.closePrice) {
