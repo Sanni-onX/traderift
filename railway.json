@@ -1,12 +1,9 @@
 {
   "$schema": "https://railway.com/railway.schema.json",
   "build": {
-    "builder": "NIXPACKS",
-    "buildCommand": "npm run build:railway"
+    "builder": "NIXPACKS"
   },
   "deploy": {
-    "startCommand": "npm run start:railway",
-    "healthcheckPath": "/api/relay",
     "restartPolicyType": "ON_FAILURE",
     "restartPolicyMaxRetries": 10
   }
