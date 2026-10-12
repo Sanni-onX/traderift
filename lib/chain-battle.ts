@@ -94,8 +94,8 @@ export function projectBattle(
   const open = round ? Number(round.openPrice) / 1e8 : 0;
   const price = round?.closePrice ? Number(round.closePrice) / 1e8 : livePrice;
   return {
-    id: round ? `monad-${round.id}` : `waiting-${market}`,
-    number: Number(round?.id ?? 0),
+    id: round ? `ambient-${market}-${round.opensAt - 10}` : `waiting-${market}`,
+    number: round ? (Math.floor((round.opensAt - 10) / 40) % 1000) + 1 : 0,
     market,
     mode: 'live',
     duration: 30,

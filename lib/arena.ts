@@ -115,11 +115,15 @@ export function retreatMultiple(
   const progress = Math.max(0, Math.min(1, elapsed / Math.max(1, duration)));
   const side = p.side === 'long' ? 1 : -1;
   const moveBps = (price / p.entry - 1) * 10000 * side;
-  // Near expiry, even a small lead becomes decisive. Earlier in the round the
-  // same move remains uncertain, keeping premature cash-outs conservative.
-  const uncertaintyBps = Math.max(0.0001, 8 * (1 - progress) ** 1.35);
-  const pricePressure = Math.tanh(moveBps / uncertaintyBps);
-  const commitment = 0.2 + 0.8 * progress ** 1.15;
+  const remaining = 30 * (1 - progress);
+  const uncertaintyCentiBps = Math.ceil((300 * remaining * remaining) / 900);
+  const moveCentiBps = Math.abs(moveBps) * 100;
+  const pressure =
+    moveCentiBps === 0
+      ? 0
+      : moveCentiBps / (moveCentiBps + uncertaintyCentiBps);
+  const pricePressure = Math.sign(moveBps) * pressure;
+  const commitment = 0.2 + 0.8 * progress;
   const payoutRange = pricePressure >= 0 ? 1 : DRAW_RETURN_MULTIPLE;
   return Math.max(
     0,

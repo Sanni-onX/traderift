@@ -3,12 +3,14 @@ import {
   createWalletClient,
   http,
   isAddress,
+  stringToHex,
   type Address,
   type Hex,
 } from 'viem';
 import { nonceManager, privateKeyToAccount } from 'viem/accounts';
 import { monadTestnet } from 'viem/chains';
 import { arenaAbi, arenaAddress, publicClient } from '@/lib/onchain';
+import { isMarket } from '@/lib/markets';
 
 export async function GET() {
   return NextResponse.json(
@@ -35,7 +37,6 @@ export async function POST(request: NextRequest) {
     }
     const player = data.player as Address;
     const signature = data.signature as Hex;
-    const roundId = BigInt(data.roundId as string);
     const nonce = BigInt(data.nonce as string);
     const account = privateKeyToAccount(key, { nonceManager });
     const wallet = createWalletClient({
@@ -46,10 +47,39 @@ export async function POST(request: NextRequest) {
       ),
     });
     let hash: Hex;
-    if (data.action === 'enter') {
+    if (data.action === 'enterMarket') {
+      const opensAt = Number(data.opensAt);
+      if (
+        !isMarket(data.market) ||
+        !Number.isSafeInteger(opensAt) ||
+        opensAt % 40 !== 10 ||
+        Date.now() / 1000 >= opensAt
+      )
+        return NextResponse.json(
+          { error: 'This deployment lobby has closed.' },
+          { status: 400 },
+        );
       const args = [
         player,
-        roundId,
+        stringToHex(data.market, { size: 32 }),
+        BigInt(opensAt),
+        data.isLong === true,
+        BigInt(data.amount as string),
+        nonce,
+        signature,
+      ] as const;
+      const { request: tx } = await publicClient.simulateContract({
+        address: arenaAddress,
+        abi: arenaAbi,
+        functionName: 'enterMarketWithSession',
+        args,
+        account,
+      });
+      hash = await wallet.writeContract(tx);
+    } else if (data.action === 'enter') {
+      const args = [
+        player,
+        BigInt(data.roundId as string),
         data.isLong === true,
         BigInt(data.amount as string),
         nonce,
@@ -64,7 +94,12 @@ export async function POST(request: NextRequest) {
       });
       hash = await wallet.writeContract(tx);
     } else if (data.action === 'retreat') {
-      const args = [player, roundId, nonce, signature] as const;
+      const args = [
+        player,
+        BigInt(data.roundId as string),
+        nonce,
+        signature,
+      ] as const;
       const { request: tx } = await publicClient.simulateContract({
         address: arenaAddress,
         abi: arenaAbi,

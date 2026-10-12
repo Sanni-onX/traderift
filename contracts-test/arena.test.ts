@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { network } from 'hardhat';
-import { pad, stringToHex, parseUnits } from 'viem';
+import { stringToHex, parseUnits } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { OPERATOR_GAS } from '../lib/operator-timing.mjs';
 
 const usd = (n: number) => parseUnits(String(n), 6);
-const market = pad(stringToHex('BTC'), { size: 32 });
+const market = stringToHex('BTC', { size: 32 });
 
 test('operator gas ceilings cover opening, repeated marks, close and cancellation', async () => {
   const { arena, oracle, publicClient, testClient, opensAt } = await fixture();
@@ -211,6 +211,108 @@ test('retreat uses a fresh operator mark and releases the unused payout reserve'
   assert.ok(paid >= expected && paid < usd(59.1));
   assert.equal(await arena.read.reserved(), 0n);
   await assert.rejects(arena.write.retreat([1n], { account: alice.account }));
+});
+
+test('first session entry creates the current lobby round and later entries reuse it', async () => {
+  const { arena, alice, bob, relayer, publicClient, testClient, opensAt } =
+    await fixture();
+  const lobbyOpen = Math.ceil((opensAt + 1) / 40) * 40 + 10;
+  const marketEntry = {
+    domain: {
+      name: 'TradeRiftArena',
+      version: '1',
+      chainId: await publicClient.getChainId(),
+      verifyingContract: arena.address,
+    },
+    types: {
+      MarketEntry: [
+        { name: 'player', type: 'address' },
+        { name: 'market', type: 'bytes32' },
+        { name: 'opensAt', type: 'uint64' },
+        { name: 'isLong', type: 'bool' },
+        { name: 'amount', type: 'uint256' },
+        { name: 'nonce', type: 'uint256' },
+      ],
+    },
+    primaryType: 'MarketEntry' as const,
+  };
+  await testClient.setNextBlockTimestamp({ timestamp: BigInt(lobbyOpen - 9) });
+  for (const [player, isLong] of [
+    [alice, true],
+    [bob, false],
+  ] as const) {
+    const session = privateKeyToAccount(generatePrivateKey());
+    await arena.write.authorizeSession(
+      [session.address, usd(25), usd(25), BigInt(lobbyOpen + 60)],
+      { account: player.account },
+    );
+    const signature = await session.signTypedData({
+      ...marketEntry,
+      message: {
+        player: player.account.address,
+        market,
+        opensAt: BigInt(lobbyOpen),
+        isLong,
+        amount: usd(25),
+        nonce: 0n,
+      },
+    });
+    await arena.write.enterMarketWithSession(
+      [
+        player.account.address,
+        market,
+        BigInt(lobbyOpen),
+        isLong,
+        usd(25),
+        0n,
+        signature,
+      ],
+      { account: relayer.account },
+    );
+  }
+  const id = await arena.read.roundAt([market, BigInt(lobbyOpen)]);
+  assert.equal(id, 2n);
+  assert.equal(await arena.read.nextRoundId(), 3n);
+  const round = await arena.read.rounds([id]);
+  assert.equal(round[8], usd(25));
+  assert.equal(round[9], usd(25));
+  await testClient.setNextBlockTimestamp({ timestamp: BigInt(lobbyOpen) });
+  await assert.rejects(
+    arena.write.enterMarketWithSession(
+      [
+        alice.account.address,
+        market,
+        BigInt(lobbyOpen),
+        true,
+        usd(25),
+        1n,
+        '0x',
+      ],
+      { account: relayer.account },
+    ),
+  );
+});
+
+test('late winning cash-out grows smoothly with both price lead and elapsed time', async () => {
+  const { arena, alice, oracle, testClient, opensAt } = await fixture();
+  await arena.write.enter([1n, true, usd(25)], { account: alice.account });
+  await testClient.setNextBlockTimestamp({ timestamp: BigInt(opensAt) });
+  await arena.write.reportOpen([1n, 8400000n, BigInt(opensAt)], {
+    account: oracle.account,
+  });
+  const values = [];
+  for (const elapsed of [15, 25, 29]) {
+    await testClient.setNextBlockTimestamp({
+      timestamp: BigInt(opensAt + elapsed),
+    });
+    await arena.write.reportMark([1n, 8401680n, BigInt(opensAt + elapsed)], {
+      account: oracle.account,
+    });
+    values.push(await arena.read.previewRetreat([1n, alice.account.address]));
+  }
+  assert.ok(values[0] < values[1] && values[1] < values[2]);
+  assert.ok(values[1] > usd(43), `25-second payout was ${values[1]}`);
+  assert.ok(values[2] < usd(49.25));
 });
 
 test('missed price marks permit full refunds', async () => {

@@ -15,6 +15,7 @@ contract TradeRiftArena is ReentrancyGuard, EIP712 {
     uint256 public constant BPS = 10_000;
     uint256 public constant MAX_MARK_DELAY = 5;
     bytes32 private constant ENTRY_TYPEHASH = keccak256("Entry(address player,uint256 roundId,bool isLong,uint256 amount,uint256 nonce)");
+    bytes32 private constant MARKET_ENTRY_TYPEHASH = keccak256("MarketEntry(address player,bytes32 market,uint64 opensAt,bool isLong,uint256 amount,uint256 nonce)");
     bytes32 private constant RETREAT_TYPEHASH = keccak256("Retreat(address player,uint256 roundId,uint256 nonce)");
 
     struct Session {
@@ -53,6 +54,7 @@ contract TradeRiftArena is ReentrancyGuard, EIP712 {
     mapping(address => Session) public sessions;
     mapping(address => uint256) public nonces;
     mapping(uint256 => Round) public rounds;
+    mapping(bytes32 => mapping(uint64 => uint256)) public roundAt;
     mapping(uint256 => mapping(address => Position)) public positions;
 
     event Deposited(address indexed player, uint256 amount);
@@ -136,10 +138,32 @@ contract TradeRiftArena is ReentrancyGuard, EIP712 {
 
     function createRound(bytes32 market, uint64 opensAt) external returns (uint256 roundId) {
         if (msg.sender != owner && msg.sender != oracle) revert Unauthorized();
-        if (market == bytes32(0) || opensAt < block.timestamp + 10) revert InvalidInput();
+        if (market == bytes32(0) || opensAt < block.timestamp + 10 || roundAt[market][opensAt] != 0) revert InvalidInput();
         roundId = nextRoundId++;
+        roundAt[market][opensAt] = roundId;
         rounds[roundId] = Round(market, opensAt, opensAt + 30, 0, 0, 0, 0, false, 0, 0);
         emit RoundCreated(roundId, market, opensAt, opensAt + 30);
+    }
+
+    function enterMarketWithSession(
+        address player, bytes32 market, uint64 opensAt, bool isLong, uint256 amount, uint256 nonce, bytes calldata signature
+    ) external {
+        if ((market != bytes32("BTC") && market != bytes32("ETH") && market != bytes32("MON")) ||
+            opensAt % 40 != 10 || block.timestamp < opensAt - 10 || block.timestamp >= opensAt) revert InvalidPhase();
+        Session storage session = sessions[player];
+        if (session.key == address(0) || block.timestamp > session.expiresAt || amount > session.maxPerRound || amount > session.remaining || nonce != nonces[player]) revert Unauthorized();
+        bytes32 digest = _hashTypedDataV4(keccak256(abi.encode(MARKET_ENTRY_TYPEHASH, player, market, opensAt, isLong, amount, nonce)));
+        if (ECDSA.recover(digest, signature) != session.key) revert Unauthorized();
+        uint256 roundId = roundAt[market][opensAt];
+        if (roundId == 0) {
+            roundId = nextRoundId++;
+            roundAt[market][opensAt] = roundId;
+            rounds[roundId] = Round(market, opensAt, opensAt + 30, 0, 0, 0, 0, false, 0, 0);
+            emit RoundCreated(roundId, market, opensAt, opensAt + 30);
+        }
+        nonces[player] = nonce + 1;
+        session.remaining -= uint128(amount);
+        _enter(roundId, player, isLong, amount);
     }
 
     function enter(uint256 roundId, bool isLong, uint256 amount) external {
@@ -227,9 +251,10 @@ contract TradeRiftArena is ReentrancyGuard, EIP712 {
         uint256 progress = elapsed * BPS / 30;
         uint256 commitment = 2_000 + 8_000 * progress / BPS;
         uint256 move = round.markPrice > round.openPrice ? round.markPrice - round.openPrice : round.openPrice - round.markPrice;
-        uint256 moveBps = move * BPS / round.openPrice;
-        uint256 uncertainty = 1 + 8 * (30 - elapsed) / 30;
-        uint256 pressure = moveBps * BPS / (moveBps + uncertainty);
+        uint256 moveCentiBps = move * 1_000_000 / round.openPrice;
+        uint256 remaining = 30 - elapsed;
+        uint256 uncertaintyCentiBps = (300 * remaining * remaining + 899) / 900;
+        uint256 pressure = moveCentiBps == 0 ? 0 : moveCentiBps * BPS / (moveCentiBps + uncertaintyCentiBps);
         bool ahead = position.isLong ? round.markPrice > round.openPrice : round.markPrice < round.openPrice;
         uint256 multiple = round.markPrice == round.openPrice
             ? DRAW_BPS

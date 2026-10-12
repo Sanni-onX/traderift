@@ -4,8 +4,8 @@ import {
   createWalletClient,
   custom,
   hexToString,
-  toHex,
   parseUnits,
+  stringToHex,
   type Address,
   type EIP1193Provider,
 } from 'viem';
@@ -25,7 +25,6 @@ import {
   tokenAddress,
 } from './onchain';
 import { isMarket, type Market } from './markets';
-import { requestDomain, requestTypes } from './round-request.mjs';
 import {
   claimValue,
   selectRound,
@@ -67,19 +66,10 @@ export function useChainArena(enabled: boolean, market: Market) {
   const [operatorReason, setOperatorReason] = useState(
     'Connecting to round operator...',
   );
-  const [queued, setQueued] = useState<{
-    market: Market;
-    side: 'long' | 'short';
-    amount: string;
-    expiresAt: number;
-    player: Address;
-  }>();
   const [now, setNow] = useState(() => Date.now() / 1000);
   const key = useRef<PrivateKeyAccount | null>(null);
   const lock = useRef(false);
   const generation = useRef(0);
-  const requestContext = useRef({ address, market });
-  requestContext.current = { address, market };
   const current = selectRound(rounds, market, now, selected);
   const position = current ? positions[String(current.id)] : undefined;
   const stale = !syncedAt || Date.now() - syncedAt > 6000;
@@ -124,42 +114,6 @@ export function useChainArena(enabled: boolean, market: Market) {
       clearInterval(timer);
     };
   }, [enabled]);
-
-  useEffect(() => {
-    if (!queued) return;
-    if (
-      queued.player !== address ||
-      queued.market !== market ||
-      now >= queued.expiresAt
-    ) {
-      setQueued(undefined);
-      setMessage(
-        'Round request expired or cancelled locally. No automatic entry will be sent.',
-      );
-      return;
-    }
-    if (
-      current &&
-      current.opensAt > now &&
-      !stale &&
-      !error &&
-      !busy &&
-      !lock.current
-    ) {
-      setQueued(undefined);
-      void run('Deployment', () => trade('enter', queued.side, queued.amount));
-    }
-  }, [
-    queued,
-    address,
-    market,
-    now,
-    current?.id,
-    current?.opensAt,
-    stale,
-    error,
-    busy,
-  ]);
 
   const refresh = useCallback(async () => {
     const version = generation.current;
@@ -513,98 +467,33 @@ export function useChainArena(enabled: boolean, market: Market) {
       }
     }
   }
-  async function requestRound(side: 'long' | 'short', amount: string) {
-    if (!address || stale || error || queued)
-      throw new Error('Connect and wait for fresh Monad state first.');
-    const value = units(amount);
-    if (value > credits)
-      throw new Error('Deposit enough tUSD into your vault first.');
-    if (!sessionReady || session![1] < value || session![2] < value)
-      throw new Error('Enable or renew your one-tap session for this stake.');
-    const health = (await fetch('/api/arena/request?status=1', {
-      cache: 'no-store',
-    }).then((r) => r.json())) as {
-      online?: boolean;
-      ready?: boolean;
-      reason?: string;
-    };
-    if (!health.online)
-      throw new Error(
-        'Round operator is offline. Your vault funds have not moved.',
-      );
-    if (!health.ready)
-      throw new Error(
-        health.reason || 'Operator unavailable. Vault funds are unchanged.',
-      );
-    const expiresAt = Math.floor(Date.now() / 1000) + 90;
-    const nonce = toHex(crypto.getRandomValues(new Uint8Array(32)));
-    const typed = {
-      domain: requestDomain(arenaAddress),
-      types: requestTypes,
-      primaryType: 'RoundRequest' as const,
-      message: {
-        player: address,
-        market,
-        amount: value,
-        nonce,
-        expiresAt: BigInt(expiresAt),
-      },
-    };
-    const signature = await key.current!.signTypedData(typed);
-    if (
-      requestContext.current.address !== address ||
-      requestContext.current.market !== market
-    )
-      throw new Error('Wallet or arena changed. Request cancelled.');
-    const response = await fetch('/api/arena/request', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        player: address,
-        market,
-        amount: String(value),
-        nonce,
-        expiresAt,
-        signature,
-      }),
-    });
-    const result = (await response.json()) as { error?: string };
-    if (!response.ok)
-      throw new Error(
-        result.error || 'Round request failed. No entry was sent.',
-      );
-    if (
-      requestContext.current.address === address &&
-      requestContext.current.market === market
-    ) {
-      setQueued({ player: address, market, side, amount, expiresAt });
-      setMessage(
-        'Preparing your Monad round. Deployment will follow when its lobby is confirmed.',
-      );
-    }
-  }
   async function trade(
     action: 'enter' | 'retreat',
     side: 'long' | 'short',
     amount: string,
+    opensAt?: number,
   ) {
-    if (!current || !address || stale || error)
-      throw new Error('Wait for fresh Monad round state.');
+    if (!address || stale || error)
+      throw new Error('Wait for fresh Monad state.');
     const time = Date.now() / 1000;
     const value = units(amount);
     if (
       action === 'enter' &&
-      (time >= current.opensAt ||
-        current.cancelled ||
+      (!opensAt ||
+        opensAt % 40 !== 10 ||
+        time < opensAt - 10 ||
+        time >= opensAt - 2 ||
+        !operatorOnline ||
         value > credits ||
         position?.[0])
     )
       throw new Error(
-        'Entry closed, already entered, or insufficient vault balance.',
+        'This lobby is closed, the operator is offline, or vault funds are insufficient.',
       );
     if (
       action === 'retreat' &&
-      (time < current.opensAt ||
+      (!current ||
+        time < current.opensAt ||
         time >= current.closesAt ||
         time - current.markAt > 2 ||
         !current.openPrice)
@@ -625,11 +514,12 @@ export function useChainArena(enabled: boolean, market: Market) {
       action === 'enter'
         ? await key.current!.signTypedData({
             domain: sessionDomain(arenaAddress!),
-            types: { Entry: sessionTypes.Entry },
-            primaryType: 'Entry',
+            types: { MarketEntry: sessionTypes.MarketEntry },
+            primaryType: 'MarketEntry',
             message: {
               player: address,
-              roundId: current.id,
+              market: stringToHex(market, { size: 32 }),
+              opensAt: BigInt(opensAt!),
               isLong: side === 'long',
               amount: value,
               nonce,
@@ -639,15 +529,17 @@ export function useChainArena(enabled: boolean, market: Market) {
             domain: sessionDomain(arenaAddress!),
             types: { Retreat: sessionTypes.Retreat },
             primaryType: 'Retreat',
-            message: { player: address, roundId: current.id, nonce },
+            message: { player: address, roundId: current!.id, nonce },
           });
     const response = await fetch('/api/relay', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        action,
+        action: action === 'enter' ? 'enterMarket' : 'retreat',
         player: address,
-        roundId: String(current.id),
+        ...(action === 'enter'
+          ? { market, opensAt }
+          : { roundId: String(current!.id) }),
         isLong: side === 'long',
         amount: String(value),
         nonce: String(nonce),
@@ -697,8 +589,6 @@ export function useChainArena(enabled: boolean, market: Market) {
     relayReady,
     operatorOnline,
     operatorReason,
-    queued: !!queued,
-    requestRound,
     now,
     busy,
     message,

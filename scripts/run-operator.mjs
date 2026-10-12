@@ -4,16 +4,12 @@ import {
   createWalletClient,
   hexToString,
   http,
-  isAddress,
   parseEther,
-  parseEventLogs,
-  stringToHex,
 } from 'viem';
 import { nonceManager, privateKeyToAccount } from 'viem/accounts';
 import { monadTestnet } from 'viem/chains';
 import {
   captureBoundaries,
-  nextFundedOpen,
   operatorAction,
   OPERATOR_GAS,
   ROUND_GAS_BUDGET,
@@ -49,6 +45,7 @@ const client = createPublicClient({
 const products = { BTC: 'BTC-USD', ETH: 'ETH-USD', MON: 'MON-USD' };
 const active = new Map();
 const quotes = new Map();
+const quoteHistory = new Map();
 const requestUrl = new URL(
   '/api/arena/request',
   process.env.TRADERIFT_OPERATOR_SITE_URL ||
@@ -58,10 +55,7 @@ const maxSpend = parseEther(
   process.env.TRADERIFT_OPERATOR_MAX_SPEND_MON || '2',
 );
 if (maxSpend <= 0n) throw new Error('Set a positive operator spending cap.');
-let spent = 0n,
-  demands = [];
-const handled = new Map(),
-  acknowledgements = [];
+let spent = 0n;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let gasAllowed = false,
   gasPrice = 0n,
@@ -126,6 +120,11 @@ async function send(functionName, args) {
 function observe(market, value, observedAt, sampledAt = observedAt) {
   const quote = { value, observedAt, sampledAt };
   quotes.set(market, quote);
+  const history = quoteHistory.get(market) || [];
+  history.push(quote);
+  while (history.length > 60 || history[0]?.observedAt < observedAt - 4)
+    history.shift();
+  quoteHistory.set(market, history);
   const round = active.get(market);
   if (round) captureBoundaries(round, quote);
 }
@@ -235,81 +234,11 @@ function readyState() {
     };
   return { ready: true, reason: 'Ready for player-triggered rounds.' };
 }
-function acknowledge(round, requests, market) {
-  if (!requests.length) return;
-  for (const r of requests) handled.set(r.id, r.expires_at);
-  acknowledgements.push({
-    action: 'scheduled',
-    roundId: String(round.id),
-    market,
-    ids: requests.map((r) => r.id),
-  });
-}
 async function tick(market) {
   const round = active.get(market);
   const now = Math.floor(Date.now() / 1000);
-  if (!round) {
-    const requests = demands.filter(
-      (r) =>
-        r.market === market && !handled.has(r.id) && r.expires_at > now + 15,
-    );
-    if (
-      !requests.length ||
-      !readyState().ready ||
-      gasBalance < gasPrice * ROUND_GAS_BUDGET * BigInt(active.size + 1)
-    )
-      return;
-    const funded = [];
-    for (const r of requests) {
-      const credit = await client.readContract({
-        address: arena,
-        abi: arenaAbi,
-        functionName: 'credits',
-        args: [r.player],
-      });
-      if (credit >= BigInt(r.amount)) funded.push(r);
-    }
-    if (!funded.length) return;
-    const claim = await requestApi('POST', {
-      action: 'claim',
-      market,
-      ids: funded.map((r) => r.id),
-    });
-    const reserved = funded.filter((r) => claim.ids.includes(r.id));
-    if (!reserved.length) return;
-    // Durable claims prevent a crash from spending again on the same request.
-    for (const r of reserved) handled.set(r.id, r.expires_at);
-    // Paid rounds share the same public 10/30 battlefield clock. Entry can
-    // confirm ahead of the visible lobby without restarting the current fight.
-    const opensAt = nextFundedOpen(Math.floor(Date.now() / 1000));
-    const receipt = await send('createRound', [
-      stringToHex(market, { size: 32 }),
-      BigInt(opensAt),
-    ]);
-    const event = parseEventLogs({
-      abi: arenaAbi,
-      logs: receipt.logs,
-      eventName: 'RoundCreated',
-    })[0];
-    if (!event) throw new Error('Missing RoundCreated event');
-    active.set(market, {
-      id: event.args.roundId,
-      opensAt,
-      closesAt: opensAt + 30,
-      openPrice: 0n,
-      closePrice: 0n,
-    });
-    acknowledge(active.get(market), reserved, market);
-    console.log(
-      `${market} round ${event.args.roundId} scheduled; opens ${opensAt}`,
-    );
-    return;
-  }
+  if (!round) return;
   const id = round.id;
-  const waiting = demands.filter(
-    (r) => r.market === market && !handled.has(r.id) && r.expires_at > now,
-  );
-  if (now < round.opensAt) acknowledge(round, waiting, market);
   if (
     round.refresh ||
     (now >= round.opensAt &&
@@ -446,32 +375,58 @@ if (Math.abs(Math.floor(Date.now() / 1000) - Number(block.timestamp)) > 2)
     'Operator clock differs from Monad by more than two seconds. Synchronize the system clock.',
   );
 console.log(
-  `Player-triggered scheduler; process gas cap ${process.env.TRADERIFT_OPERATOR_MAX_SPEND_MON || '2'} MON; queue ${requestUrl.origin}.`,
+  `Entry-created rounds; process gas cap ${process.env.TRADERIFT_OPERATOR_MAX_SPEND_MON || '2'} MON; health ${requestUrl.origin}.`,
 );
 void (async () => {
   for (;;) {
     try {
-      const result = await requestApi('GET', readyState());
-      demands = (result.requests || []).filter(
-        (r) =>
-          ['BTC', 'ETH', 'MON'].includes(r.market) &&
-          isAddress(r.player || '') &&
-          /^0x[0-9a-fA-F]{64}$/.test(r.id || '') &&
-          /^\d{1,18}$/.test(r.amount || '') &&
-          Number.isSafeInteger(r.expires_at) &&
-          r.expires_at > Date.now() / 1000,
-      );
-      while (acknowledgements.length) {
-        await requestApi('POST', acknowledgements[0]);
-        acknowledgements.shift();
-      }
-      for (const [id, expires] of handled)
-        if (expires < Date.now() / 1000) handled.delete(id);
+      await requestApi('GET', readyState());
     } catch (error) {
-      demands = [];
-      console.error(`Request queue: ${error.message}`);
+      console.error(`Operator health: ${error.message}`);
     }
     await sleep(2000);
+  }
+})();
+let discovered = count;
+void (async () => {
+  for (;;) {
+    try {
+      const latest = await client.readContract({
+        address: arena,
+        abi: arenaAbi,
+        functionName: 'nextRoundId',
+      });
+      while (discovered < latest) {
+        const id = discovered;
+        const r = await client.readContract({
+          address: arena,
+          abi: arenaAbi,
+          functionName: 'rounds',
+          args: [id],
+        });
+        const market = hexToString(r[0], { size: 32 }).replace(/\0/g, '');
+        if (market in products && !r[4] && !r[7]) {
+          const round = {
+            id,
+            opensAt: Number(r[1]),
+            closesAt: Number(r[2]),
+            openPrice: r[3],
+            closePrice: r[4],
+            markAt: Number(r[6]),
+            hasParticipants: r[8] + r[9] > 0n,
+            participantsKnown: true,
+          };
+          for (const quote of quoteHistory.get(market) || [])
+            captureBoundaries(round, quote);
+          active.set(market, round);
+          console.log(`${market} round ${id} entered; opens ${round.opensAt}`);
+        }
+        discovered++;
+      }
+    } catch (error) {
+      console.error(`Round discovery: ${error.message}`);
+    }
+    await sleep(350);
   }
 })();
 void (async () => {

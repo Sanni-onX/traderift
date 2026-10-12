@@ -83,6 +83,14 @@ test('empty arenas cycle through ten-second lobby and thirty-second battle', () 
   const next = projectAmbientBattle('BTC', start + 40, 84020, 0);
   assert.equal(lobby.phase, 'lobby');
   assert.equal(lobby.entryDeadline, (start + 10) * 1000);
+  const funded = projectBattle(
+    { ...round, opensAt: start + 10, closesAt: start + 40 },
+    'BTC',
+    start + 5,
+    84000,
+  );
+  assert.equal(funded.id, lobby.id);
+  assert.equal(funded.number, lobby.number);
   assert.equal(battle.phase, 'battle');
   assert.equal(battle.open, 84000);
   assert.equal(battle.elapsed, 0);

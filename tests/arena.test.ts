@@ -99,6 +99,13 @@ test('binary positions offer live retreat values and settle at fixed multiples',
   const lateLoser = cashoutValue(position, position.entry * 0.9999, 59, 60);
   assert.ok(lateWinner > 190, `Late winning value was ${lateWinner}`);
   assert.ok(lateLoser < 7, `Late losing value was ${lateLoser}`);
+  const weakLead = cashoutValue(position, position.entry * 1.00001, 50, 60);
+  const clearLead = cashoutValue(position, position.entry * 1.0002, 50, 60);
+  assert.ok(
+    clearLead > weakLead + 20,
+    'A larger price lead must increase live profit',
+  );
+  assert.ok(clearLead > 170, `Clear late lead returned ${clearLead}`);
   assert.ok(
     100 * WIN_RETURN_MULTIPLE - lateWinner < 7,
     'Settlement must confirm the live value rather than create a payout cliff',

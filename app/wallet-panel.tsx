@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Coins, Shield, Wallet, X } from 'lucide-react';
 import type { useChainArena } from '@/lib/use-chain-arena';
+import { LegacyVault } from './legacy-vault';
 
 type WalletView = Pick<
   ReturnType<typeof useChainArena>,
@@ -183,6 +184,7 @@ export function WalletPanel({
           </button>
         </div>
       </section>
+      <LegacyVault address={chain.address} />
       <p role="status" className="wallet-warning">
         {chain.message ||
           chain.error ||

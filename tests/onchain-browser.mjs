@@ -15,8 +15,6 @@ import {
   sessionDomain,
   sessionTypes,
 } from '../lib/onchain.ts';
-import { requestDomain, requestTypes } from '../lib/round-request.mjs';
-import { nextFundedOpen } from '../lib/operator-timing.mjs';
 
 await mkdir('outputs', { recursive: true });
 const browser = await chromium.launch({
@@ -31,17 +29,23 @@ try {
   for (const viewport of [
     { width: 1366, height: 768 },
     { width: 390, height: 844 },
-  ]) {
+  ].filter(
+    (item) =>
+      !process.env.TRADERIFT_VIEWPORT ||
+      item.width === Number(process.env.TRADERIFT_VIEWPORT),
+  )) {
     const page = await browser.newPage({ viewport });
     page.setDefaultTimeout(30000);
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
-    let opens = Math.floor(Date.now() / 1000) + 60;
-    let nextOpens = opens + 40;
+    let opens = 0;
+    let nextOpens = 0;
+    let firstEntered = false;
+    let secondEntered = false;
     let nextOpen = 0n;
     let nextHeld = [0n, false, false],
       nextLongMargin = 0n,
-      requestCount = 0;
+      relayEntries = 0;
     let credit = 0n,
       balance = 100_000000n,
       held = [0n, false, false];
@@ -61,7 +65,7 @@ try {
       const call = decodeFunctionData({ abi, data });
       const args = call.args ?? [];
       const value = {
-        nextRoundId: close ? 3n : 2n,
+        nextRoundId: secondEntered ? 3n : firstEntered ? 2n : 1n,
         credits: credit,
         balanceOf: balance,
         sessions: session,
@@ -198,16 +202,17 @@ try {
       if (route.request().method() === 'GET')
         return route.fulfill({ json: { ready: true } });
       const body = route.request().postDataJSON();
-      assert.equal(body.action, 'enter');
+      assert.equal(body.action, 'enterMarket');
       assert.equal(
         await verifyTypedData({
           address: session[0],
           domain: sessionDomain(arenaAddress),
-          types: { Entry: sessionTypes.Entry },
-          primaryType: 'Entry',
+          types: { MarketEntry: sessionTypes.MarketEntry },
+          primaryType: 'MarketEntry',
           message: {
             player,
-            roundId: BigInt(body.roundId),
+            market: stringToHex(body.market, { size: 32 }),
+            opensAt: BigInt(body.opensAt),
             isLong: body.isLong,
             amount: BigInt(body.amount),
             nonce: BigInt(body.nonce),
@@ -217,10 +222,15 @@ try {
         true,
       );
       const stake = BigInt(body.amount);
-      if (BigInt(body.roundId) === 2n) {
+      relayEntries++;
+      if (firstEntered) {
+        secondEntered = true;
+        nextOpens = body.opensAt;
         nextHeld = [stake, body.isLong, false];
         nextLongMargin += stake;
       } else {
+        firstEntered = true;
+        opens = body.opensAt;
         held = [stake, body.isLong, false];
         longMargin += stake;
       }
@@ -232,30 +242,9 @@ try {
     await page.route('**/api/arena/request**', async (route) => {
       if (route.request().method() === 'GET')
         return route.fulfill({ json: { online: true, ready: true } });
-      const body = route.request().postDataJSON();
-      assert.equal(
-        await verifyTypedData({
-          address: session[0],
-          domain: requestDomain(arenaAddress),
-          types: requestTypes,
-          primaryType: 'RoundRequest',
-          message: {
-            player: body.player,
-            market: body.market,
-            amount: BigInt(body.amount),
-            nonce: body.nonce,
-            expiresAt: BigInt(body.expiresAt),
-          },
-          signature: body.signature,
-        }),
-        true,
+      throw new Error(
+        'Live entry must not request a separately scheduled round',
       );
-      requestCount++;
-      nextOpens = nextFundedOpen(Math.floor(Date.now() / 1000));
-      await route.fulfill({
-        status: 201,
-        json: { id: 'test-request', expiresAt: body.expiresAt },
-      });
     });
     await page.route('**/api/markets', (route) =>
       route.fulfill({
@@ -341,9 +330,19 @@ try {
       .getByRole('button', { name: 'Return to battlefield' })
       .click();
     const walletTransactionsAfterSetup = txCounter;
-    opens = Math.floor(Date.now() / 1000) + 9;
+    await page
+      .getByRole('button', { name: 'DEPLOY YOUR CORSAIRS' })
+      .waitFor({ timeout: 45000 });
+    const currentVisualRound = await page
+      .locator('main')
+      .getAttribute('data-round-id');
     await page.getByRole('button', { name: 'DEPLOY YOUR CORSAIRS' }).click();
     await page.getByRole('button', { name: 'DEPLOYMENT CONFIRMED' }).waitFor();
+    assert.equal(
+      await page.locator('main').getAttribute('data-round-id'),
+      currentVisualRound,
+      'entry must not replace the current battlefield',
+    );
     assert.equal(
       await page
         .getByRole('button', { name: 'DEPLOYMENT CONFIRMED' })
@@ -368,7 +367,8 @@ try {
         fit.bottom <= fit.height + 1,
         'Battlefield fits on desktop loading',
       );
-    opens = Math.floor(Date.now() / 1000) - 5;
+    while (Date.now() / 1000 < opens)
+      await new Promise((resolve) => setTimeout(resolve, 100));
     open = 84000_00000000n;
     markAt = Math.floor(Date.now() / 1000);
     stream.send(
@@ -381,11 +381,20 @@ try {
       }),
     );
     await page.getByRole('button', { name: 'RETREAT & CASH OUT' }).waitFor();
-    await page.waitForFunction(() =>
-      document
-        .querySelector('.price-strip .live-price')
-        ?.textContent.includes('84,020.50'),
-    );
+    await page
+      .waitForFunction(() =>
+        document
+          .querySelector('.price-strip .live-price')
+          ?.textContent.includes('84,020.50'),
+      )
+      .catch(async (error) => {
+        console.log({
+          viewport,
+          price: await page.locator('.price-strip').innerText(),
+          errors,
+        });
+        throw error;
+      });
     await page.waitForFunction(
       () => Number(document.querySelector('canvas')?.dataset.frame) > 30,
     );
@@ -417,11 +426,11 @@ try {
     await page.waitForFunction(
       () => document.querySelector('.deploy-button')?.disabled === true,
     );
-    opens = Math.floor(Date.now() / 1000) - 31;
-    nextOpens = Math.floor(Date.now() / 1000) + 18;
     close = 84010_00000000n;
     await page.waitForFunction(
-      () => document.querySelector('main')?.dataset.roundId === 'monad-2',
+      (old) => document.querySelector('main')?.dataset.roundId !== old,
+      currentVisualRound,
+      { timeout: 45000 },
     );
     assert.equal(held[2], false, 'battle rotates before the player claims');
     await page.getByRole('button', { name: 'Claim BTC #1' }).click();
@@ -432,7 +441,6 @@ try {
     );
     assert.equal(credit, 124_250000n, 'Full winning return is 1.97x');
     // An empty arena still cycles visually; claiming has no control over it.
-    nextOpens = Math.floor(Date.now() / 1000) - 36;
     await page.waitForFunction(() =>
       document
         .querySelector('main')
@@ -459,20 +467,26 @@ try {
     await page.screenshot({
       path: `outputs/operator-waiting-${viewport.width}.png`,
     });
-    await page.getByRole('button', { name: 'QUEUE NEXT BATTLE' }).click();
+    await page
+      .getByRole('button', { name: 'DEPLOY YOUR CORSAIRS' })
+      .waitFor({ timeout: 45000 });
+    const secondVisualRound = await page
+      .locator('main')
+      .getAttribute('data-round-id');
+    await page.getByRole('button', { name: 'DEPLOY YOUR CORSAIRS' }).click();
     await page
       .getByText('Deployment confirmed on Monad.', { exact: true })
       .waitFor();
-    assert.notEqual(
+    assert.equal(
       await page.locator('main').getAttribute('data-round-id'),
-      'monad-2',
-      'signing an entry must not restart the visible battle',
+      secondVisualRound,
+      'first onchain entry must keep the current visual round',
     );
-    assert.equal(requestCount, 1, 'one intent creates one signed request');
+    assert.equal(relayEntries, 2, 'each entry is one relayed transaction');
     assert.equal(
       nextHeld[0],
       25_000000n,
-      'queued request automatically enters the confirmed lobby',
+      'second entry joins its current lobby',
     );
     const countdown = await page.locator('.round-clock strong').innerText();
     await page.waitForFunction(
@@ -480,19 +494,14 @@ try {
         document.querySelector('.round-clock strong')?.textContent !== previous,
       countdown,
     );
-    await page.waitForFunction(
-      () => document.querySelector('main')?.dataset.roundId === 'monad-2',
-      undefined,
-      { timeout: 70000 },
-    );
     await page.getByRole('button', { name: 'DEPLOYMENT CONFIRMED' }).waitFor();
     while (Math.floor(Date.now() / 1000) < nextOpens)
       await new Promise((resolve) => setTimeout(resolve, 100));
     nextOpen = 84000_00000000n;
-    await page.waitForFunction(
-      () =>
-        document.querySelector('.round-clock small')?.textContent ===
-        'ROUND 002',
+    await page.waitForFunction(() =>
+      document
+        .querySelector('.round-clock small')
+        ?.textContent?.startsWith('ROUND '),
     );
     assert.notEqual(
       await page.locator('.round-clock strong').innerText(),
@@ -517,7 +526,7 @@ try {
         claim: true,
         rotationWithoutClaim: true,
         continuousEmptyRounds: true,
-        playerTriggeredRound: true,
+        firstEntryCreatesCurrentRound: true,
         canvasColors: colors,
       }),
     );
