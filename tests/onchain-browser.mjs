@@ -202,6 +202,11 @@ try {
       if (route.request().method() === 'GET')
         return route.fulfill({ json: { ready: true } });
       const body = route.request().postDataJSON();
+      if (body.action === 'retreat')
+        return route.fulfill({
+          status: 503,
+          json: { error: 'No fresh operator mark arrived. Retreat was not sent; try again during this battle.' },
+        });
       assert.equal(body.action, 'enterMarket');
       assert.equal(
         await verifyTypedData({
@@ -412,14 +417,10 @@ try {
         document.querySelector('.pnl-value strong')?.textContent !== previous,
       firstPnl,
     );
-    const commandOverflow = await page
-      .locator('.command-panel')
-      .evaluate((element) => getComputedStyle(element).overflowY);
-    assert.notEqual(
-      commandOverflow,
-      'auto',
-      'command panel does not scroll internally',
+    const commandOverflow = await page.locator('.command-panel').evaluate(
+      (element) => getComputedStyle(element).overflowY,
     );
+    assert.notEqual(commandOverflow, 'auto', 'command panel does not scroll internally');
     await page.waitForFunction(
       () => Number(document.querySelector('canvas')?.dataset.frame) > 30,
     );
@@ -449,7 +450,11 @@ try {
     });
     markAt = 0;
     await page.waitForFunction(
-      () => document.querySelector('.deploy-button')?.disabled === true,
+      () => document.querySelector('.deploy-button')?.disabled === false,
+    );
+    await page.getByRole('button', { name: 'RETREAT & CASH OUT' }).click();
+    await page.waitForFunction(() =>
+      document.querySelector('.trade-feedback')?.textContent.includes('No fresh operator mark arrived.'),
     );
     close = 84010_00000000n;
     await page.waitForFunction(
@@ -547,7 +552,7 @@ try {
         sessionSignatureVerified: true,
         stakesAddTroops: true,
         coinbaseStream: true,
-        staleRetreatBlocked: true,
+        staleRetreatFeedback: true,
         claim: true,
         rotationWithoutClaim: true,
         continuousEmptyRounds: true,

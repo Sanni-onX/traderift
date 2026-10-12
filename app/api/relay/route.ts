@@ -94,20 +94,43 @@ export async function POST(request: NextRequest) {
       });
       hash = await wallet.writeContract(tx);
     } else if (data.action === 'retreat') {
+      const roundId = BigInt(data.roundId as string);
       const args = [
         player,
-        BigInt(data.roundId as string),
+        roundId,
         nonce,
         signature,
       ] as const;
-      const { request: tx } = await publicClient.simulateContract({
+      const deadline = Date.now() + 6_000;
+      for (;;) {
+        const round = await publicClient.readContract({
+          address: arenaAddress,
+          abi: arenaAbi,
+          functionName: 'rounds',
+          args: [roundId],
+        });
+        const now = Math.floor(Date.now() / 1000);
+        if (!round[3] || round[4] || round[7] || now >= Number(round[2]) - 1)
+          return NextResponse.json(
+            { error: 'The battle ended before retreat could be confirmed. Claim the final payout instead.' },
+            { status: 409 },
+          );
+        if (Number(round[6]) >= now - 1) break;
+        if (Date.now() >= deadline)
+          return NextResponse.json(
+            { error: 'No fresh operator mark arrived. Retreat was not sent; try again during this battle.' },
+            { status: 503 },
+          );
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      hash = await wallet.writeContract({
         address: arenaAddress,
         abi: arenaAbi,
         functionName: 'retreatWithSession',
         args,
         account,
+        gas: 180_000n,
       });
-      hash = await wallet.writeContract(tx);
     } else
       return NextResponse.json(
         { error: 'Unsupported action.' },

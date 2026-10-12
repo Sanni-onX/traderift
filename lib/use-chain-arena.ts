@@ -473,10 +473,10 @@ export function useChainArena(enabled: boolean, market: Market) {
     amount: string,
     opensAt?: number,
   ) {
-    if (!address || stale || error)
+    if (!address || (action === 'enter' && (stale || error)))
       throw new Error('Wait for fresh Monad state.');
     const time = Date.now() / 1000;
-    const value = units(amount);
+    const value = action === 'enter' ? units(amount) : 0n;
     if (
       action === 'enter' &&
       (!opensAt ||
@@ -495,10 +495,9 @@ export function useChainArena(enabled: boolean, market: Market) {
       (!current ||
         time < current.opensAt ||
         time >= current.closesAt ||
-        time - current.markAt > 2 ||
         !current.openPrice)
     )
-      throw new Error('Retreat needs a fresh operator mark during battle.');
+      throw new Error('Retreat is only available during the live battle.');
     if (
       !sessionReady ||
       (action === 'enter' && (session![1] < value || session![2] < value))

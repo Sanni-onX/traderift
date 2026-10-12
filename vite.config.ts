@@ -3,6 +3,7 @@ import tailwindcss from '@tailwindcss/postcss';
 import vinext from 'vinext';
 import { defineConfig } from 'vite';
 import hostingConfig from './.openai/hosting.json';
+import { fileURLToPath } from 'node:url';
 
 const SITE_CREATOR_PLACEHOLDER_DATABASE_ID =
   '00000000-0000-4000-8000-000000000000';
@@ -35,6 +36,21 @@ const localBindingConfig = {
 };
 
 export default defineConfig(async () => {
+  if (process.env.TRADERIFT_PLATFORM === 'railway') {
+    const { nitro } = await import('nitro/vite');
+    const { default: tailwindVite } = await import('@tailwindcss/vite');
+    return {
+      resolve: {
+        alias: [
+          {
+            find: 'cloudflare:workers',
+            replacement: fileURLToPath(new URL('./db/railway.ts', import.meta.url)),
+          },
+        ],
+      },
+      plugins: [vinext(), tailwindVite(), nitro()],
+    };
+  }
   // Keep Wrangler and Miniflare state project-local. These are non-secret tool
   // settings; application environment belongs in ignored `.env*` files.
   process.env.WRANGLER_WRITE_LOGS ??= 'false';
