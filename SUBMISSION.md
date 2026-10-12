@@ -4,7 +4,7 @@ Track: Onchain Finance & Trading
 
 ## Links
 
-- Live demo: https://traderift-battleground.sanni-onx.chatgpt.site/
+- Live demo: https://web-production-03b54.up.railway.app/
 - Source: https://github.com/Sanni-onX/traderift
 - Monad testnet arena: https://testnet.monadvision.com/address/0xfd2839de36d048f7adea65a6a4507b81b4f6a6f5
 - Monad testnet token: https://testnet.monadvision.com/address/0x07ac30bd6ab41f91e47f0fbadb63ade4ce7edb6c
@@ -23,7 +23,7 @@ TradeRift turns 30-second long/short price predictions into a live 3D battlefiel
 
 ## Disclosure
 
-Testnet prototype only. tUSD is freely mintable and has no monetary value. Coinbase ticks drive the live visual PnL estimate; actual retreats and settlement use onchain operator marks, so execution can differ from the estimate. The operator and relayer are currently centrally run. No real exchange orders are routed.
+Testnet prototype only. tUSD is freely mintable and has no monetary value. Coinbase ticks drive the live visual PnL estimate; actual retreats and settlement use onchain operator marks, so execution can differ from the estimate. The operator and relayer are centrally run on separate Railway services. No real exchange orders are routed.
 
 ## Before Pressing Submit
 
