@@ -5,6 +5,8 @@ Track: Onchain Finance & Trading
 ## Links
 
 - Live demo: https://traderift.up.railway.app/
+- Technical demo (48 seconds): https://traderift.up.railway.app/submission/technical-demo.mp4
+- Pitch video (58 seconds): https://traderift.up.railway.app/submission/pitch.mp4
 - Source: https://github.com/Sanni-onX/traderift
 - Monad testnet arena: https://testnet.monadvision.com/address/0xfd2839de36d048f7adea65a6a4507b81b4f6a6f5
 - Monad testnet token: https://testnet.monadvision.com/address/0x07ac30bd6ab41f91e47f0fbadb63ade4ce7edb6c
@@ -29,4 +31,4 @@ Testnet prototype only. tUSD is freely mintable and has no monetary value. Coinb
 
 - Confirm the account is registered at https://hackathon.monad.xyz/ and select Onchain Finance & Trading.
 - Add the live demo and source links above; include a short screen recording if the platform requests one.
-- Verify the exact platform deadline/time zone and submit before it closes. The public landing page states October 13, 2026 but does not show a time zone.
+- The submission portal shows the deadline as October 14, 2026 at 04:59 GMT+1 (Africa/Lagos). Confirm the project logo and submit before it closes.
