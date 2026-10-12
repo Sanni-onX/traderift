@@ -303,6 +303,7 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
   );
   const awaitingSettlement = !finished && round.elapsed >= round.duration;
   const waitingForRound = !practice && !chain.current;
+  const canPrepare = !practice && waitingForRound && !chain.queued;
   if (round.phase === 'lobby' || round.phase === 'battle') {
     lastCounts.current = counts;
   }
@@ -470,7 +471,11 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
         setWalletOpen(true);
         return;
       }
-      void chain.run('Deployment', () => chain.trade('enter', side, amount));
+      void chain.run(waitingForRound ? 'Preparing round' : 'Deployment', () =>
+        waitingForRound
+          ? chain.requestRound(side, amount)
+          : chain.trade('enter', side, amount),
+      );
       return;
     }
     if (!demo.guest) {
@@ -528,6 +533,10 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
     mode: Round['mode'] = round.mode,
   ) {
     if (!practice) {
+      if (chain.queued || chain.busy) {
+        setNotice('Wait for your deployment before changing arenas.');
+        return;
+      }
       if (position && !finished) return;
       setMarket(market);
       chain.setSelected(undefined);
@@ -699,7 +708,11 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
                   : 'STALEMATE'
                 : 'AWAITING LIVE CLOSE'
               : !practice && !chain.current
-                ? 'WAITING FOR OPERATOR'
+                ? chain.queued
+                  ? 'PREPARING ROUND'
+                  : chain.operatorOnline
+                    ? 'AWAITING DEPLOYMENT'
+                    : 'OPERATOR UNAVAILABLE'
                 : lobby
                   ? entryOpen
                     ? 'DEPLOYMENT OPEN'
@@ -810,7 +823,11 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
             <div className="round-clock">
               <small>
                 {waitingForRound
-                  ? 'WAITING FOR OPERATOR'
+                  ? chain.queued
+                    ? 'PREPARING ROUND'
+                    : chain.operatorOnline
+                      ? 'AWAITING DEPLOYMENT'
+                      : 'OPERATOR UNAVAILABLE'
                   : awaitingSettlement && !resolving
                     ? 'CONFIRMING CLOSE'
                     : lobby
@@ -1003,8 +1020,14 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
                 </button>
                 <small>
                   {chain.error ||
+                    chain.busy ||
+                    chain.message ||
                     (waitingForRound
-                      ? 'No round scheduled. The Monad operator must be running with funded gas. Pending stakes remain refundable in Manage funds & session.'
+                      ? chain.queued
+                        ? 'Preparing your Monad lobby. No stake has been taken yet.'
+                        : chain.operatorOnline
+                          ? 'Ready for a player-triggered Monad round.'
+                          : chain.operatorReason
                       : undefined) ||
                     chain.busy ||
                     chain.message ||
@@ -1021,7 +1044,9 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
                   : 'ACTIVE DEPLOYMENT'
                 : entryOpen
                   ? 'CHOOSE YOUR ALLEGIANCE'
-                  : 'SPECTATING THIS ROUND'}
+                  : waitingForRound
+                    ? 'PREPARE DEPLOYMENT'
+                    : 'SPECTATING THIS ROUND'}
             </div>
             <div
               className="side-selector"
@@ -1031,7 +1056,9 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
               <button
                 className={side === 'long' ? 'selected long' : ''}
                 aria-pressed={side === 'long'}
-                disabled={!!position || !entryOpen}
+                disabled={
+                  !!position || chain.queued || (!entryOpen && !canPrepare)
+                }
                 onClick={() => setSide('long')}
               >
                 <ArrowUpRight size={22} />
@@ -1040,7 +1067,9 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
               <button
                 className={side === 'short' ? 'selected short' : ''}
                 aria-pressed={side === 'short'}
-                disabled={!!position || !entryOpen}
+                disabled={
+                  !!position || chain.queued || (!entryOpen && !canPrepare)
+                }
                 onClick={() => setSide('short')}
               >
                 <ArrowDownRight size={22} />
@@ -1062,7 +1091,9 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
                 max={Math.floor(practice ? Math.min(250, cash) : cash)}
                 step="1"
                 value={amount}
-                disabled={!!position || !entryOpen}
+                disabled={
+                  !!position || chain.queued || (!entryOpen && !canPrepare)
+                }
                 onChange={(e) => setAmount(e.target.value)}
               />
               <span>{practice ? 'USD' : 'tUSD'}</span>
@@ -1071,7 +1102,9 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
               {[10, 25, 50, 100].map((n) => (
                 <button
                   key={n}
-                  disabled={!!position || !entryOpen}
+                  disabled={
+                    !!position || chain.queued || (!entryOpen && !canPrepare)
+                  }
                   className={amount === String(n) ? 'active' : ''}
                   onClick={() => setAmount(String(n))}
                 >
@@ -1116,6 +1149,7 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
                     !tradeReady ||
                     (!position && (!validAmount || !entryOpen))
                   : !!chain.busy ||
+                    chain.queued ||
                     (!!chain.address &&
                       (position
                         ? !(
@@ -1125,7 +1159,14 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
                             )
                           ) &&
                           (lobby || awaitingSettlement || !tradeReady)
-                        : !validAmount || !entryOpen))
+                        : !validAmount ||
+                          (!entryOpen &&
+                            !(
+                              waitingForRound &&
+                              chain.operatorOnline &&
+                              !chain.stale &&
+                              !chain.error
+                            ))))
               }
               onClick={position ? exitPosition : enter}
             >
@@ -1134,20 +1175,26 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
                 ? 'CONNECT WALLET'
                 : !practice && chain.busy
                   ? chain.busy.toUpperCase()
-                  : !practice &&
-                      position &&
-                      (finished ||
-                        chain.pending.some((r) => r.id === chain.current?.id))
-                    ? 'CLAIM PAYOUT / REFUND'
-                    : position
-                      ? lobby
-                        ? practice
-                          ? 'CANCEL DEPLOYMENT'
-                          : 'DEPLOYMENT CONFIRMED'
-                        : 'RETREAT & CASH OUT'
-                      : entryOpen
-                        ? 'DEPLOY YOUR CORSAIRS'
-                        : 'ENTRY LOCKED'}{' '}
+                  : !practice && chain.queued
+                    ? 'PREPARING ROUND'
+                    : !practice && waitingForRound
+                      ? 'START ROUND & DEPLOY'
+                      : !practice &&
+                          position &&
+                          (finished ||
+                            chain.pending.some(
+                              (r) => r.id === chain.current?.id,
+                            ))
+                        ? 'CLAIM PAYOUT / REFUND'
+                        : position
+                          ? lobby
+                            ? practice
+                              ? 'CANCEL DEPLOYMENT'
+                              : 'DEPLOYMENT CONFIRMED'
+                            : 'RETREAT & CASH OUT'
+                          : entryOpen
+                            ? 'DEPLOY YOUR CORSAIRS'
+                            : 'ENTRY LOCKED'}{' '}
               {!position && entryOpen && <ArrowUpRight size={18} />}
             </Button>
             {!position && !validAmount && (

@@ -11,7 +11,7 @@
     "start": "wrangler dev --config dist/server/wrangler.json",
     "lint": "oxlint",
     "format": "oxfmt",
-    "test": "node --experimental-strip-types --test tests/arena.test.ts tests/combat.test.ts tests/markets.test.ts tests/chain-battle.test.ts tests/operator-timing.test.mjs",
+    "test": "node --experimental-strip-types --test tests/arena.test.ts tests/combat.test.ts tests/markets.test.ts tests/chain-battle.test.ts tests/operator-timing.test.mjs tests/round-request.test.mjs tests/ticker-connection.test.mjs",
     "test:browser": "node tests/browser.mjs",
     "contracts:build": "hardhat compile",
     "contracts:export": "node scripts/export-deploy-artifacts.mjs",

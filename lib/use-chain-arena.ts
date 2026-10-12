@@ -4,6 +4,7 @@ import {
   createWalletClient,
   custom,
   hexToString,
+  toHex,
   parseUnits,
   type Address,
   type EIP1193Provider,
@@ -24,6 +25,7 @@ import {
   tokenAddress,
 } from './onchain';
 import { isMarket, type Market } from './markets';
+import { requestDomain, requestTypes } from './round-request.mjs';
 import {
   claimValue,
   selectRound,
@@ -59,10 +61,23 @@ export function useChainArena(enabled: boolean, market: Market) {
   const [error, setError] = useState('');
   const [syncedAt, setSyncedAt] = useState(0);
   const [relayReady, setRelayReady] = useState(false);
+  const [operatorOnline, setOperatorOnline] = useState(false);
+  const [operatorReason, setOperatorReason] = useState(
+    'Connecting to round operator...',
+  );
+  const [queued, setQueued] = useState<{
+    market: Market;
+    side: 'long' | 'short';
+    amount: string;
+    expiresAt: number;
+    player: Address;
+  }>();
   const [now, setNow] = useState(() => Date.now() / 1000);
   const key = useRef<PrivateKeyAccount | null>(null);
   const lock = useRef(false);
   const generation = useRef(0);
+  const requestContext = useRef({ address, market });
+  requestContext.current = { address, market };
   const current = selectRound(rounds, market, now, selected);
   const position = current ? positions[String(current.id)] : undefined;
   const stale = !syncedAt || Date.now() - syncedAt > 6000;
@@ -72,6 +87,76 @@ export function useChainArena(enabled: boolean, market: Market) {
     session[0].toLowerCase() === key.current.address.toLowerCase() &&
     Number(session[3]) > now &&
     relayReady;
+  useEffect(() => {
+    if (!enabled) return;
+    let alive = true;
+    const check = async () => {
+      try {
+        const response = await fetch('/api/arena/request?status=1', {
+          cache: 'no-store',
+        });
+        const status = (await response.json()) as {
+          online?: boolean;
+          ready?: boolean;
+          reason?: string;
+        };
+        if (alive) {
+          setOperatorOnline(
+            response.ok && status.online === true && status.ready === true,
+          );
+          setOperatorReason(
+            response.ok && status.online
+              ? status.reason || 'Operator unavailable.'
+              : 'Round operator is offline. Vault funds are unchanged.',
+          );
+        }
+      } catch {
+        if (alive) setOperatorOnline(false);
+      }
+    };
+    void check();
+    const timer = setInterval(check, 5000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [enabled]);
+
+  useEffect(() => {
+    if (!queued) return;
+    if (
+      queued.player !== address ||
+      queued.market !== market ||
+      now >= queued.expiresAt
+    ) {
+      setQueued(undefined);
+      setMessage(
+        'Round request expired or cancelled locally. No automatic entry will be sent.',
+      );
+      return;
+    }
+    if (
+      current &&
+      current.opensAt > now &&
+      !stale &&
+      !error &&
+      !busy &&
+      !lock.current
+    ) {
+      setQueued(undefined);
+      void run('Deployment', () => trade('enter', queued.side, queued.amount));
+    }
+  }, [
+    queued,
+    address,
+    market,
+    now,
+    current?.id,
+    current?.opensAt,
+    stale,
+    error,
+    busy,
+  ]);
 
   const refresh = useCallback(async () => {
     const version = generation.current;
@@ -351,7 +436,11 @@ export function useChainArena(enabled: boolean, market: Market) {
     try {
       await action();
       if (version === generation.current) await refresh();
-      setMessage(`${label} confirmed on Monad.`);
+      setMessage(
+        label === 'Preparing round'
+          ? 'Round request accepted. No stake has moved yet.'
+          : `${label} confirmed on Monad.`,
+      );
     } catch (failure) {
       setMessage(
         failure instanceof Error ? failure.message : 'Transaction failed.',
@@ -396,6 +485,92 @@ export function useChainArena(enabled: boolean, market: Market) {
       BigInt(Math.floor(Date.now() / 1000) + 3600),
     ]);
     if (version === generation.current) key.current = signer;
+  }
+  async function requestRound(side: 'long' | 'short', amount: string) {
+    if (!address || !window.ethereum || stale || error || queued)
+      throw new Error('Connect and wait for fresh Monad state first.');
+    const value = units(amount);
+    if (value > credits)
+      throw new Error('Deposit enough tUSD into your vault first.');
+    const health = (await fetch('/api/arena/request?status=1', {
+      cache: 'no-store',
+    }).then((r) => r.json())) as {
+      online?: boolean;
+      ready?: boolean;
+      reason?: string;
+    };
+    if (!health.online)
+      throw new Error(
+        'Round operator is offline. Your vault funds have not moved.',
+      );
+    if (!health.ready)
+      throw new Error(
+        health.reason || 'Operator unavailable. Vault funds are unchanged.',
+      );
+    const expiresAt = Math.floor(Date.now() / 1000) + 90;
+    const nonce = toHex(crypto.getRandomValues(new Uint8Array(32)));
+    const typed = {
+      domain: requestDomain(arenaAddress),
+      types: requestTypes,
+      primaryType: 'RoundRequest' as const,
+      message: {
+        player: address,
+        market,
+        amount: value,
+        nonce,
+        expiresAt: BigInt(expiresAt),
+      },
+    };
+    let signature;
+    if (sessionReady && session![1] >= value && session![2] >= value)
+      signature = await key.current!.signTypedData(typed);
+    else {
+      if (
+        (await window.ethereum.request({ method: 'eth_chainId' })) !== '0x279f'
+      )
+        throw new Error('Switch to Monad testnet first.');
+      const accounts = (await window.ethereum.request({
+        method: 'eth_accounts',
+      })) as Address[];
+      if (accounts[0]?.toLowerCase() !== address.toLowerCase())
+        throw new Error('Wallet account changed. Reconnect first.');
+      signature = await createWalletClient({
+        account: address,
+        chain: monadTestnet,
+        transport: custom(window.ethereum),
+      }).signTypedData(typed);
+    }
+    if (
+      requestContext.current.address !== address ||
+      requestContext.current.market !== market
+    )
+      throw new Error('Wallet or arena changed. Request cancelled.');
+    const response = await fetch('/api/arena/request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        player: address,
+        market,
+        amount: String(value),
+        nonce,
+        expiresAt,
+        signature,
+      }),
+    });
+    const result = (await response.json()) as { error?: string };
+    if (!response.ok)
+      throw new Error(
+        result.error || 'Round request failed. No entry was sent.',
+      );
+    if (
+      requestContext.current.address === address &&
+      requestContext.current.market === market
+    ) {
+      setQueued({ player: address, market, side, amount, expiresAt });
+      setMessage(
+        'Preparing your Monad round. Deployment will follow when its lobby is confirmed.',
+      );
+    }
   }
   async function trade(
     action: 'enter' | 'retreat',
@@ -519,6 +694,10 @@ export function useChainArena(enabled: boolean, market: Market) {
     session,
     sessionReady,
     relayReady,
+    operatorOnline,
+    operatorReason,
+    queued: !!queued,
+    requestRound,
     now,
     busy,
     message,

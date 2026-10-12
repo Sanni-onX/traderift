@@ -4,6 +4,8 @@ import {
   createWalletClient,
   hexToString,
   http,
+  isAddress,
+  parseEther,
   parseEventLogs,
   stringToHex,
 } from 'viem';
@@ -15,6 +17,8 @@ import {
   OPERATOR_GAS,
   ROUND_GAS_BUDGET,
 } from '../lib/operator-timing.mjs';
+import { operatorMessage } from '../lib/round-request.mjs';
+import { connectTicker } from '../lib/ticker-connection.mjs';
 const arenaAbi = JSON.parse(
   await readFile(
     new URL(
@@ -44,6 +48,19 @@ const client = createPublicClient({
 const products = { BTC: 'BTC-USD', ETH: 'ETH-USD', MON: 'MON-USD' };
 const active = new Map();
 const quotes = new Map();
+const requestUrl = new URL(
+  '/api/arena/request',
+  process.env.TRADERIFT_OPERATOR_SITE_URL ||
+    'https://traderift-battleground.sanni-onx.chatgpt.site',
+);
+const maxSpend = parseEther(
+  process.env.TRADERIFT_OPERATOR_MAX_SPEND_MON || '2',
+);
+if (maxSpend <= 0n) throw new Error('Set a positive operator spending cap.');
+let spent = 0n,
+  demands = [];
+const handled = new Map(),
+  acknowledgements = [];
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let gasAllowed = false,
   gasPrice = 0n,
@@ -58,7 +75,7 @@ async function gasAvailable() {
     const price = await client.getGasPrice();
     gasPrice = price;
     gasBalance = balance > inFlightFees ? balance - inFlightFees : 0n;
-    const allowed = gasBalance >= price * ROUND_GAS_BUDGET * 3n;
+    const allowed = gasBalance >= price * ROUND_GAS_BUDGET;
     if (allowed !== gasAllowed || !checkedGasAt)
       console.log(
         allowed
@@ -82,6 +99,8 @@ async function send(functionName, args) {
   if (gasBalance < fee)
     throw new Error('Oracle gas insufficient; waiting for funding.');
   gasBalance -= fee;
+  if (spent + fee > maxSpend) throw new Error('Operator spending cap reached.');
+  spent += fee;
   inFlightFees += fee;
   try {
     const hash = await wallet.writeContract({
@@ -143,9 +162,9 @@ for (const market of Object.keys(products)) {
     }
   })();
 }
-function streamPrices() {
-  const ws = new WebSocket('wss://ws-feed.exchange.coinbase.com');
-  ws.addEventListener('open', () =>
+connectTicker({
+  createSocket: () => new WebSocket('wss://ws-feed.exchange.coinbase.com'),
+  onOpen: (ws) =>
     ws.send(
       JSON.stringify({
         type: 'subscribe',
@@ -153,8 +172,7 @@ function streamPrices() {
         channels: ['ticker'],
       }),
     ),
-  );
-  ws.addEventListener('message', (event) => {
+  onMessage: (event) => {
     try {
       const message = JSON.parse(event.data);
       const market = Object.keys(products).find(
@@ -178,19 +196,91 @@ function streamPrices() {
     } catch {
       /* Ignore malformed feed messages. REST remains independent. */
     }
+  },
+});
+
+async function requestApi(method, data) {
+  const at = Math.floor(Date.now() / 1000);
+  const body = JSON.stringify(data);
+  const signature = await account.signMessage({
+    message: operatorMessage(arena, method, at, body),
   });
-  ws.addEventListener('error', () => ws.close());
-  ws.addEventListener('close', () => setTimeout(streamPrices, 1000));
+  const response = await fetch(requestUrl, {
+    method,
+    headers: {
+      'Content-Type': 'application/json',
+      'x-operator-time': String(at),
+      'x-operator-signature': signature,
+      ...(method === 'GET' ? { 'x-operator-state': body } : {}),
+    },
+    ...(method === 'POST' ? { body } : {}),
+    signal: AbortSignal.timeout(5000),
+  });
+  const result = await response.json();
+  if (!response.ok)
+    throw new Error(result.error || `Request queue HTTP ${response.status}`);
+  return result;
 }
-streamPrices();
+function readyState() {
+  if (spent + gasPrice * ROUND_GAS_BUDGET > maxSpend)
+    return {
+      ready: false,
+      reason: 'Operator spending cap reached. Vault funds are unchanged.',
+    };
+  if (!gasAllowed)
+    return {
+      ready: false,
+      reason: 'Operator needs gas. Vault funds are unchanged.',
+    };
+  return { ready: true, reason: 'Ready for player-triggered rounds.' };
+}
+function acknowledge(round, requests, market) {
+  if (!requests.length) return;
+  for (const r of requests) handled.set(r.id, r.expires_at);
+  acknowledgements.push({
+    action: 'scheduled',
+    roundId: String(round.id),
+    market,
+    ids: requests.map((r) => r.id),
+  });
+}
 async function tick(market) {
   const round = active.get(market);
   const now = Math.floor(Date.now() / 1000);
   if (!round) {
-    if (!gasAllowed || gasBalance < gasPrice * ROUND_GAS_BUDGET * 3n) return;
+    const requests = demands.filter(
+      (r) =>
+        r.market === market && !handled.has(r.id) && r.expires_at > now + 15,
+    );
+    if (
+      !requests.length ||
+      !readyState().ready ||
+      gasBalance < gasPrice * ROUND_GAS_BUDGET * BigInt(active.size + 1)
+    )
+      return;
+    const funded = [];
+    for (const r of requests) {
+      const credit = await client.readContract({
+        address: arena,
+        abi: arenaAbi,
+        functionName: 'credits',
+        args: [r.player],
+      });
+      if (credit >= BigInt(r.amount)) funded.push(r);
+    }
+    if (!funded.length) return;
+    const claim = await requestApi('POST', {
+      action: 'claim',
+      market,
+      ids: funded.map((r) => r.id),
+    });
+    const reserved = funded.filter((r) => claim.ids.includes(r.id));
+    if (!reserved.length) return;
+    // Durable claims prevent a crash from spending again on the same request.
+    for (const r of reserved) handled.set(r.id, r.expires_at);
     // Two seconds of inclusion allowance; approximately ten seconds remain
     // after the scheduling transaction confirms. Never extend an open round.
-    const opensAt = now + 12;
+    const opensAt = Math.floor(Date.now() / 1000) + 12;
     const receipt = await send('createRound', [
       stringToHex(market, { size: 32 }),
       BigInt(opensAt),
@@ -208,13 +298,22 @@ async function tick(market) {
       openPrice: 0n,
       closePrice: 0n,
     });
+    acknowledge(active.get(market), reserved, market);
     console.log(
       `${market} round ${event.args.roundId} scheduled; opens ${opensAt}`,
     );
     return;
   }
   const id = round.id;
-  if (round.refresh) {
+  const waiting = demands.filter(
+    (r) => r.market === market && !handled.has(r.id) && r.expires_at > now,
+  );
+  if (now < round.opensAt) acknowledge(round, waiting, market);
+  if (
+    round.refresh ||
+    (now >= round.opensAt &&
+      (!round.participantsKnown || now - (round.readAt ?? 0) >= 2))
+  ) {
     const r = await client.readContract({
       address: arena,
       abi: arenaAbi,
@@ -223,11 +322,30 @@ async function tick(market) {
     });
     round.openPrice = r[3];
     round.closePrice = r[4];
+    round.markAt = Number(r[6]);
     round.cancelled = r[7];
+    round.hasParticipants = r[8] + r[9] > 0n;
+    round.participantsKnown = true;
+    round.readAt = Math.floor(Date.now() / 1000);
     round.refresh = false;
   }
   const action = operatorAction(round, Math.floor(Date.now() / 1000));
+  if (
+    round.participantsKnown &&
+    !round.hasParticipants &&
+    !round.openPrice &&
+    now >= round.opensAt
+  ) {
+    if (now > round.opensAt + 5) {
+      active.delete(market);
+      console.log(
+        `${market} round ${id} had no entries; no price transactions sent.`,
+      );
+    }
+    return;
+  }
   const required =
+    // Empty rounds never receive paid intermediate updates.
     action === 'open'
       ? OPERATOR_GAS.reportOpen
       : action === 'mark'
@@ -236,7 +354,9 @@ async function tick(market) {
         : action === 'close'
           ? OPERATOR_GAS.reportClose
           : OPERATOR_GAS.cancelUnpricedRound;
+  if (action === 'mark' && !round.hasParticipants) return;
   if (action !== 'done' && gasBalance < required * gasPrice) return;
+  if (action === 'mark' && spent + required * gasPrice > maxSpend) return;
   if (action === 'done') {
     active.delete(market);
     return;
@@ -282,13 +402,25 @@ const count = await client.readContract({
   abi: arenaAbi,
   functionName: 'nextRoundId',
 });
-for (let id = count > 30n ? count - 30n : 1n; id < count; id++) {
-  const r = await client.readContract({
-    address: arena,
-    abi: arenaAbi,
-    functionName: 'rounds',
-    args: [id],
-  });
+const first = count > 30n ? count - 30n : 1n;
+const ids = Array.from(
+  { length: Number(count - first) },
+  (_, i) => first + BigInt(i),
+);
+const recent = ids.length
+  ? await client.multicall({
+      contracts: ids.map((id) => ({
+        address: arena,
+        abi: arenaAbi,
+        functionName: 'rounds',
+        args: [id],
+      })),
+      allowFailure: false,
+    })
+  : [];
+for (let i = 0; i < ids.length; i++) {
+  const id = ids[i],
+    r = recent[i];
   const market = hexToString(r[0], { size: 32 }).replace(/\0/g, '');
   if (market in products && !r[4] && !r[7])
     active.set(market, {
@@ -298,6 +430,8 @@ for (let id = count > 30n ? count - 30n : 1n; id < count; id++) {
       openPrice: r[3],
       closePrice: r[4],
       markAt: Number(r[6]),
+      hasParticipants: r[8] + r[9] > 0n,
+      participantsKnown: true,
     });
 }
 console.log(
@@ -310,6 +444,35 @@ if (Math.abs(Math.floor(Date.now() / 1000) - Number(block.timestamp)) > 2)
   throw new Error(
     'Operator clock differs from Monad by more than two seconds. Synchronize the system clock.',
   );
+console.log(
+  `Player-triggered scheduler; process gas cap ${process.env.TRADERIFT_OPERATOR_MAX_SPEND_MON || '2'} MON; queue ${requestUrl.origin}.`,
+);
+void (async () => {
+  for (;;) {
+    try {
+      const result = await requestApi('GET', readyState());
+      demands = (result.requests || []).filter(
+        (r) =>
+          ['BTC', 'ETH', 'MON'].includes(r.market) &&
+          isAddress(r.player || '') &&
+          /^0x[0-9a-fA-F]{64}$/.test(r.id || '') &&
+          /^\d{1,18}$/.test(r.amount || '') &&
+          Number.isSafeInteger(r.expires_at) &&
+          r.expires_at > Date.now() / 1000,
+      );
+      while (acknowledgements.length) {
+        await requestApi('POST', acknowledgements[0]);
+        acknowledgements.shift();
+      }
+      for (const [id, expires] of handled)
+        if (expires < Date.now() / 1000) handled.delete(id);
+    } catch (error) {
+      demands = [];
+      console.error(`Request queue: ${error.message}`);
+    }
+    await sleep(2000);
+  }
+})();
 void (async () => {
   for (;;) {
     await sleep(5000);

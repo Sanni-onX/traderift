@@ -15,6 +15,7 @@ import {
   sessionDomain,
   sessionTypes,
 } from '../lib/onchain.ts';
+import { requestDomain, requestTypes } from '../lib/round-request.mjs';
 
 await mkdir('outputs', { recursive: true });
 const browser = await chromium.launch({
@@ -37,6 +38,9 @@ try {
     let opens = Math.floor(Date.now() / 1000) + 60;
     let nextOpens = opens + 40;
     let nextOpen = 0n;
+    let nextHeld = [0n, false, false],
+      nextLongMargin = 0n,
+      requestCount = 0;
     let credit = 0n,
       balance = 100_000000n,
       held = [0n, false, false];
@@ -72,7 +76,7 @@ try {
                 nextOpen,
                 BigInt(nextOpen ? Math.floor(Date.now() / 1000) : 0),
                 false,
-                0n,
+                nextLongMargin,
                 0n,
               ]
             : [
@@ -87,7 +91,7 @@ try {
                 longMargin,
                 0n,
               ],
-        positions: args[0] === 2n ? [0n, false, false] : held,
+        positions: args[0] === 2n ? nextHeld : held,
         previewRetreat:
           args[0] === 2n ? 0n : held[0] && !held[2] && open ? preview : 0n,
         allowance: 0n,
@@ -212,12 +216,45 @@ try {
         true,
       );
       const stake = BigInt(body.amount);
-      held = [stake, body.isLong, false];
+      if (BigInt(body.roundId) === 2n) {
+        nextHeld = [stake, body.isLong, false];
+        nextLongMargin += stake;
+      } else {
+        held = [stake, body.isLong, false];
+        longMargin += stake;
+      }
       credit -= stake;
-      longMargin += stake;
       session[2] -= stake;
       nonce++;
       await route.fulfill({ json: { hash } });
+    });
+    await page.route('**/api/arena/request**', async (route) => {
+      if (route.request().method() === 'GET')
+        return route.fulfill({ json: { online: true, ready: true } });
+      const body = route.request().postDataJSON();
+      assert.equal(
+        await verifyTypedData({
+          address: session[0],
+          domain: requestDomain(arenaAddress),
+          types: requestTypes,
+          primaryType: 'RoundRequest',
+          message: {
+            player: body.player,
+            market: body.market,
+            amount: BigInt(body.amount),
+            nonce: body.nonce,
+            expiresAt: BigInt(body.expiresAt),
+          },
+          signature: body.signature,
+        }),
+        true,
+      );
+      requestCount++;
+      nextOpens = Math.floor(Date.now() / 1000) + 10;
+      await route.fulfill({
+        status: 201,
+        json: { id: 'test-request', expiresAt: body.expiresAt },
+      });
     });
     await page.route('**/api/markets', (route) =>
       route.fulfill({
@@ -402,9 +439,16 @@ try {
       path: `outputs/operator-waiting-${viewport.width}.png`,
     });
     // Only a genuine scheduled chain round may restart the countdown.
-    nextOpens = Math.floor(Date.now() / 1000) + 10;
+    await page.getByRole('button', { name: 'START ROUND & DEPLOY' }).click();
     await page.waitForFunction(
       () => document.querySelector('main')?.dataset.roundId === 'monad-2',
+    );
+    await page.getByRole('button', { name: 'DEPLOYMENT CONFIRMED' }).waitFor();
+    assert.equal(requestCount, 1, 'one intent creates one signed request');
+    assert.equal(
+      nextHeld[0],
+      25_000000n,
+      'queued request automatically enters the confirmed lobby',
     );
     const countdown = await page.locator('.round-clock strong').innerText();
     await page.waitForFunction(
@@ -443,6 +487,7 @@ try {
         claim: true,
         eliminationBeforeRotation: true,
         operatorOutageRecovery: true,
+        playerTriggeredRound: true,
         canvasColors: colors,
       }),
     );

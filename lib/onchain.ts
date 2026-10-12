@@ -15,6 +15,7 @@ export const publicClient = createPublicClient({
 });
 
 export const arenaAbi = parseAbi([
+  'function oracle() view returns (address)',
   'function token() view returns (address)',
   'function nextRoundId() view returns (uint256)',
   'function credits(address) view returns (uint256)',
