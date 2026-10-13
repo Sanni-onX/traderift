@@ -14,7 +14,7 @@ import {
 } from 'viem';
 import { monadTestnet } from 'viem/chains';
 import artifacts from '@/lib/deployment-artifacts.json';
-import { publicClient } from '@/lib/onchain';
+import { publicClient, networkConfig } from '@/lib/onchain';
 
 const storageKey = 'traderift-testnet-deployment-v1';
 const explorer = monadTestnet.blockExplorers.default.url;
@@ -44,6 +44,7 @@ export default function SetupPage() {
   }
 
   async function connect() {
+    if (networkConfig.mainnet) throw new Error('The test-token setup page is unavailable on mainnet.');
     if (!window.ethereum) throw new Error('Install an EVM wallet first.');
     const accounts = (await window.ethereum.request({ method: 'eth_requestAccounts' })) as Address[];
     if (!accounts[0]) throw new Error('No wallet account selected.');
@@ -71,6 +72,7 @@ export default function SetupPage() {
   }
 
   async function transact(label: string, send: (wallet: ReturnType<typeof walletClient>) => Promise<Hash>) {
+    if (networkConfig.mainnet) throw new Error('The test-token setup page is unavailable on mainnet.');
     if (!account || !window.ethereum) throw new Error('Connect your wallet first.');
     setBusy(label);
     setStatus(`Confirm ${label} in your wallet.`);
@@ -152,6 +154,12 @@ export default function SetupPage() {
     ? `NEXT_PUBLIC_TRADERIFT_TOKEN=${deployment.token}\nNEXT_PUBLIC_TRADERIFT_ARENA=${deployment.arena}\nTRADERIFT_ARENA=${deployment.arena}\nNEXT_PUBLIC_TRADERIFT_FAUCET=true`
     : '';
 
+  if (networkConfig.mainnet) return (
+    <main className="chain-page setup-page">
+      <header className="chain-header"><a href="/"><ArrowLeft size={16} /> Battlefield</a><span>TRADERIFT / MAINNET</span></header>
+      <div className="chain-content"><h1>Mainnet deployment</h1><p>The test-token setup page is unavailable on mainnet. Mainnet uses native USDC.</p></div>
+    </main>
+  );
   return (
     <main className="chain-page setup-page">
       <header className="chain-header">

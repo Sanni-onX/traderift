@@ -19,6 +19,8 @@
     "contracts:export": "node scripts/export-deploy-artifacts.mjs",
     "contracts:test": "hardhat test nodejs",
     "contracts:deploy:testnet": "node scripts/deploy-testnet.mjs",
+    "contracts:prepare:mainnet": "node scripts/prepare-mainnet.mjs",
+    "test:network": "node --test tests/network-config.test.mjs",
     "contracts:operator": "node --env-file-if-exists=.env scripts/run-operator.mjs",
     "test:onchain-browser": "node --experimental-strip-types tests/onchain-browser.mjs",
     "db:generate": "drizzle-kit generate"

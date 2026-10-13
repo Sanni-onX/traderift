@@ -1,22 +1,36 @@
-import { createPublicClient, http, parseAbi, type Address } from 'viem';
-import { monadTestnet } from 'viem/chains';
+import {
+  createPublicClient,
+  http,
+  parseAbi,
+  zeroAddress,
+  type Address,
+} from 'viem';
+import { resolveNetworkConfig } from './network-config.mjs';
 
-export const arenaAddress = (process.env.NEXT_PUBLIC_TRADERIFT_ARENA ||
-  '0xfd2839de36d048f7adea65a6a4507b81b4f6a6f5') as Address;
+export const networkConfig = resolveNetworkConfig({
+  network: process.env.NEXT_PUBLIC_TRADERIFT_NETWORK || 'testnet',
+  arena: process.env.NEXT_PUBLIC_TRADERIFT_ARENA,
+  token: process.env.NEXT_PUBLIC_TRADERIFT_TOKEN,
+  faucet: process.env.NEXT_PUBLIC_TRADERIFT_FAUCET,
+});
+export const arenaChain = networkConfig.chain;
+export const arenaAddress = (networkConfig.arenaAddress ||
+  zeroAddress) as Address;
 export const legacyArenaAddress =
   '0x324282dd4e739c36d1c4c8440372de0fb7cf71a7' as Address;
-export const tokenAddress = (process.env.NEXT_PUBLIC_TRADERIFT_TOKEN ||
-  '0x07ac30bd6ab41f91e47f0fbadb63ade4ce7edb6c') as Address;
-export const onchainConfigured = Boolean(arenaAddress && tokenAddress);
+export const tokenAddress = networkConfig.tokenAddress as Address;
+export const onchainConfigured = networkConfig.configured;
 export const publicClient = createPublicClient({
-  chain: monadTestnet,
+  chain: arenaChain,
   transport: http(
-    process.env.NEXT_PUBLIC_MONAD_RPC_URL ||
-      monadTestnet.rpcUrls.default.http[0],
+    process.env.NEXT_PUBLIC_MONAD_RPC_URL || arenaChain.rpcUrls.default.http[0],
   ),
 });
 
 export const arenaAbi = parseAbi([
+  'function entriesPaused() view returns (bool)',
+  'function maxStake() view returns (uint128)',
+  'function maxReserved() view returns (uint256)',
   'function oracle() view returns (address)',
   'function token() view returns (address)',
   'function nextRoundId() view returns (uint256)',
@@ -76,6 +90,6 @@ export const sessionDomain = (verifyingContract: Address) =>
   ({
     name: 'TradeRiftArena',
     version: '1',
-    chainId: monadTestnet.id,
+    chainId: arenaChain.id,
     verifyingContract,
   }) as const;

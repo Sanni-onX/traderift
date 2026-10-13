@@ -9,8 +9,14 @@ import {
   type Address,
   type Hex,
 } from 'viem';
-import { monadTestnet } from 'viem/chains';
-import { arenaAbi, arenaAddress } from '@/lib/onchain';
+import {
+  arenaAbi,
+  arenaAddress,
+  arenaChain,
+  networkConfig,
+  onchainConfigured,
+} from '@/lib/onchain';
+import { assertRpcChain } from '@/lib/network-config.mjs';
 import { isMarket } from '@/lib/markets';
 import {
   operatorMessage,
@@ -20,9 +26,9 @@ import {
 } from '@/lib/round-request.mjs';
 
 const client = createPublicClient({
-  chain: monadTestnet,
+  chain: arenaChain,
   transport: http(
-    process.env.MONAD_RPC_URL || monadTestnet.rpcUrls.default.http[0],
+    process.env.MONAD_RPC_URL || arenaChain.rpcUrls.default.http[0],
     { timeout: 5000, retryCount: 0 },
   ),
 });
@@ -40,6 +46,8 @@ async function database() {
   return env.DB;
 }
 async function operatorAuth(request: Request, body = '') {
+  if (!onchainConfigured) throw new Error('Arena not configured.');
+  await assertRpcChain(client, arenaChain.id);
   const at = Number(request.headers.get('x-operator-time'));
   const signature = request.headers.get('x-operator-signature');
   if (
@@ -57,7 +65,13 @@ async function operatorAuth(request: Request, body = '') {
   if (
     !(await verifyMessage({
       address: oracle,
-      message: operatorMessage(arenaAddress, request.method, at, body),
+      message: operatorMessage(
+        arenaAddress,
+        request.method,
+        at,
+        body,
+        arenaChain.id,
+      ),
       signature: signature as Hex,
     }))
   )
@@ -68,6 +82,15 @@ export async function GET(request: Request) {
     const db = await database();
     const now = Math.floor(Date.now() / 1000);
     if (new URL(request.url).searchParams.has('status')) {
+      if (!onchainConfigured) throw new Error('Arena not configured.');
+      await assertRpcChain(client, arenaChain.id);
+      const paused = networkConfig.mainnet
+        ? await client.readContract({
+            address: arenaAddress,
+            abi: arenaAbi,
+            functionName: 'entriesPaused',
+          })
+        : false;
       const health = await db
         .prepare(
           'SELECT last_seen,ready,reason FROM arena_operator_health WHERE id = 1',
@@ -76,8 +99,10 @@ export async function GET(request: Request) {
       return Response.json(
         {
           online: !!health && now - health.last_seen < 15,
-          ready: health?.ready === 1,
-          reason: health?.reason || 'Operator offline.',
+          ready: health?.ready === 1 && !paused,
+          reason: paused
+            ? 'New entries are paused. Existing positions can settle and withdraw.'
+            : health?.reason || 'Operator offline.',
         },
         { headers },
       );
@@ -179,7 +204,7 @@ export async function POST(request: Request) {
     const now = Math.floor(Date.now() / 1000);
     const message = parseRoundRequest(data, now);
     const signer = await recoverTypedDataAddress({
-      domain: requestDomain(arenaAddress),
+      domain: requestDomain(arenaAddress, arenaChain.id),
       types: requestTypes,
       primaryType: 'RoundRequest',
       message,
@@ -200,7 +225,9 @@ export async function POST(request: Request) {
       }),
     ]);
     if (credits < message.amount)
-      throw new Error('Deposit enough tUSD into your vault first.');
+      throw new Error(
+        `Deposit enough ${networkConfig.tokenSymbol} into your vault first.`,
+      );
     if (
       signer.toLowerCase() !== message.player.toLowerCase() &&
       !(
@@ -227,7 +254,7 @@ export async function POST(request: Request) {
         { status: 503, headers },
       );
     const id = hashTypedData({
-      domain: requestDomain(arenaAddress),
+      domain: requestDomain(arenaAddress, arenaChain.id),
       types: requestTypes,
       primaryType: 'RoundRequest',
       message,

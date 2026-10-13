@@ -14,7 +14,6 @@ import {
   privateKeyToAccount,
   type PrivateKeyAccount,
 } from 'viem/accounts';
-import { monadTestnet } from 'viem/chains';
 import {
   arenaAbi,
   arenaAddress,
@@ -23,8 +22,12 @@ import {
   sessionTypes,
   tokenAbi,
   tokenAddress,
+  arenaChain,
+  networkConfig,
+  onchainConfigured,
 } from './onchain';
 import { isMarket, type Market } from './markets';
+import { assertRpcChain } from './network-config.mjs';
 import {
   claimValue,
   selectRound,
@@ -46,9 +49,12 @@ type Provider = EIP1193Provider & {
   ) => void;
 };
 const sessionStorageKey = (player: Address) =>
-  `traderift-session:${arenaAddress?.toLowerCase()}:${player.toLowerCase()}`;
+  `traderift-session:${arenaChain.id}:${arenaAddress.toLowerCase()}:${player.toLowerCase()}`;
+const claimStorageKey = (player: Address) =>
+  `traderift-claims-${arenaChain.id}-${arenaAddress.toLowerCase()}-${player.toLowerCase()}`;
 
 export function useChainArena(enabled: boolean, market: Market) {
+  enabled = enabled && onchainConfigured;
   const [address, setAddress] = useState<Address>();
   const [rounds, setRounds] = useState<ChainRound[]>([]);
   const [selected, setSelected] = useState<bigint>();
@@ -131,7 +137,12 @@ export function useChainArena(enabled: boolean, market: Market) {
     if (address) {
       try {
         const saved = JSON.parse(
-          localStorage.getItem(`traderift-claims-${address.toLowerCase()}`) ??
+          localStorage.getItem(claimStorageKey(address)) ??
+            (!networkConfig.mainnet
+              ? localStorage.getItem(
+                  `traderift-claims-${address.toLowerCase()}`,
+                )
+              : null) ??
             '[]',
         ) as unknown;
         if (Array.isArray(saved))
@@ -236,7 +247,7 @@ export function useChainArena(enabled: boolean, market: Market) {
     if (address) {
       try {
         localStorage.setItem(
-          `traderift-claims-${address.toLowerCase()}`,
+          claimStorageKey(address),
           JSON.stringify(
             next
               .filter((_, i) => held[i]?.[0] && !held[i][2])
@@ -255,7 +266,8 @@ export function useChainArena(enabled: boolean, market: Market) {
   }, [address, selected]);
 
   useEffect(() => {
-    if (!enabled) return;
+    const clock = setInterval(() => setNow(Date.now() / 1000), 100);
+    if (!enabled) return () => clearInterval(clock);
     let disposed = false;
     let timer: ReturnType<typeof setTimeout>;
     generation.current++;
@@ -271,7 +283,6 @@ export function useChainArena(enabled: boolean, market: Market) {
       if (!disposed) timer = setTimeout(poll, 1000);
     };
     void poll();
-    const clock = setInterval(() => setNow(Date.now() / 1000), 100);
     void fetch('/api/relay', { cache: 'no-store' })
       .then((r) => r.json() as Promise<{ ready?: boolean }>)
       .then((r) => {
@@ -304,7 +315,7 @@ export function useChainArena(enabled: boolean, market: Market) {
     // Invalidate browser-scoped authority on any account or network change.
     const changed = () => {
       disconnect();
-      setMessage('Wallet changed. Reconnect to Monad testnet.');
+      setMessage(`Wallet changed. Reconnect to ${arenaChain.name}.`);
     };
     provider.on?.('accountsChanged', changed);
     provider.on?.('chainChanged', changed);
@@ -315,6 +326,9 @@ export function useChainArena(enabled: boolean, market: Market) {
   }, [enabled, disconnect]);
 
   async function connect() {
+    if (!onchainConfigured)
+      throw new Error('The arena is not deployed for this network yet.');
+    await assertRpcChain(publicClient, arenaChain.id);
     if (!window.ethereum) throw new Error('Install an EVM wallet to connect.');
     const accounts = (await window.ethereum.request({
       method: 'eth_requestAccounts',
@@ -323,7 +337,7 @@ export function useChainArena(enabled: boolean, market: Market) {
     try {
       await window.ethereum.request({
         method: 'wallet_switchEthereumChain',
-        params: [{ chainId: '0x279f' }],
+        params: [{ chainId: networkConfig.chainHex }],
       });
     } catch (failure) {
       if ((failure as { code?: number }).code !== 4902) throw failure;
@@ -331,21 +345,24 @@ export function useChainArena(enabled: boolean, market: Market) {
         method: 'wallet_addEthereumChain',
         params: [
           {
-            chainId: '0x279f',
-            chainName: monadTestnet.name,
-            nativeCurrency: monadTestnet.nativeCurrency,
-            rpcUrls: monadTestnet.rpcUrls.default.http,
-            blockExplorerUrls: [monadTestnet.blockExplorers.default.url],
+            chainId: networkConfig.chainHex,
+            chainName: arenaChain.name,
+            nativeCurrency: arenaChain.nativeCurrency,
+            rpcUrls: arenaChain.rpcUrls.default.http,
+            blockExplorerUrls: [arenaChain.blockExplorers.default.url],
           },
         ],
       });
       await window.ethereum.request({
         method: 'wallet_switchEthereumChain',
-        params: [{ chainId: '0x279f' }],
+        params: [{ chainId: networkConfig.chainHex }],
       });
     }
-    if ((await window.ethereum.request({ method: 'eth_chainId' })) !== '0x279f')
-      throw new Error('Switch to Monad testnet first.');
+    if (
+      (await window.ethereum.request({ method: 'eth_chainId' })) !==
+      networkConfig.chainHex
+    )
+      throw new Error(`Switch to ${arenaChain.name} first.`);
     const stored = sessionStorage.getItem(sessionStorageKey(accounts[0]));
     key.current =
       stored && /^0x[0-9a-fA-F]{64}$/.test(stored)
@@ -362,8 +379,12 @@ export function useChainArena(enabled: boolean, market: Market) {
   ) {
     if (!address || !window.ethereum)
       throw new Error('Connect your wallet first.');
-    if ((await window.ethereum.request({ method: 'eth_chainId' })) !== '0x279f')
-      throw new Error('Switch to Monad testnet.');
+    await assertRpcChain(publicClient, arenaChain.id);
+    if (
+      (await window.ethereum.request({ method: 'eth_chainId' })) !==
+      networkConfig.chainHex
+    )
+      throw new Error(`Switch to ${arenaChain.name}.`);
     const accounts = (await window.ethereum.request({
       method: 'eth_accounts',
     })) as Address[];
@@ -371,7 +392,7 @@ export function useChainArena(enabled: boolean, market: Market) {
       throw new Error('Wallet account changed. Reconnect first.');
     const wallet = createWalletClient({
       account: address,
-      chain: monadTestnet,
+      chain: arenaChain,
       transport: custom(window.ethereum),
     });
     setMessage('Confirm the transaction in your wallet.');
@@ -441,11 +462,31 @@ export function useChainArena(enabled: boolean, market: Market) {
     const secret = generatePrivateKey();
     const signer = privateKeyToAccount(secret);
     const max = units(amount);
+    let budget = max * 90n;
+    if (networkConfig.mainnet) {
+      const [available, limit] = await publicClient.multicall({
+        allowFailure: false,
+        contracts: [
+          {
+            address: arenaAddress,
+            abi: arenaAbi,
+            functionName: 'credits',
+            args: [address!],
+          },
+          { address: arenaAddress, abi: arenaAbi, functionName: 'maxStake' },
+        ],
+      });
+      if (max > limit)
+        throw new Error('The session stake exceeds the arena limit.');
+      if (available === 0n)
+        throw new Error('Fund the vault before authorizing a session.');
+      budget = available < budget ? available : budget;
+    }
     const version = generation.current;
     await send(arenaAddress!, arenaAbi, 'authorizeSession', [
       signer.address,
       max,
-      max * 90n,
+      budget,
       BigInt(Math.floor(Date.now() / 1000) + 3600),
     ]);
     if (version === generation.current) {
@@ -605,8 +646,14 @@ export function useChainArena(enabled: boolean, market: Market) {
     selected,
     preview: current ? (previews[String(current.id)] ?? 0n) : 0n,
     payout: current && position ? claimValue(current, position) : 0n,
-    mint: () =>
-      send(tokenAddress!, tokenAbi, 'mint', [address, parseUnits('100', 6)]),
+    mint: () => {
+      if (!networkConfig.faucetEnabled)
+        throw new Error('The token faucet is disabled on this network.');
+      return send(tokenAddress!, tokenAbi, 'mint', [
+        address,
+        parseUnits('100', 6),
+      ]);
+    },
     withdraw: (amount: string) =>
       send(arenaAddress!, arenaAbi, 'withdraw', [units(amount)]),
     revoke: async () => {

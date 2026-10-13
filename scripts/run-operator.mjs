@@ -7,7 +7,10 @@ import {
   parseEther,
 } from 'viem';
 import { nonceManager, privateKeyToAccount } from 'viem/accounts';
-import { monadTestnet } from 'viem/chains';
+import {
+  resolveNetworkConfig,
+  assertRpcChain,
+} from '../lib/network-config.mjs';
 import {
   captureBoundaries,
   operatorAction,
@@ -25,23 +28,53 @@ const arenaAbi = JSON.parse(
     'utf8',
   ),
 ).abi;
-const arena =
-  process.env.TRADERIFT_ARENA || process.env.NEXT_PUBLIC_TRADERIFT_ARENA;
+if (
+  process.env.TRADERIFT_ARENA &&
+  process.env.NEXT_PUBLIC_TRADERIFT_ARENA &&
+  process.env.TRADERIFT_ARENA.toLowerCase() !==
+    process.env.NEXT_PUBLIC_TRADERIFT_ARENA.toLowerCase()
+)
+  throw new Error('Operator and frontend arena addresses differ.');
+const config = resolveNetworkConfig({
+  network: process.env.NEXT_PUBLIC_TRADERIFT_NETWORK || 'testnet',
+  arena: process.env.TRADERIFT_ARENA || process.env.NEXT_PUBLIC_TRADERIFT_ARENA,
+  token: process.env.NEXT_PUBLIC_TRADERIFT_TOKEN,
+});
+const { chain, arenaAddress: arena } = config;
 if (!process.env.ORACLE_PRIVATE_KEY || !arena)
   throw new Error('Set ORACLE_PRIVATE_KEY and TRADERIFT_ARENA.');
 const account = privateKeyToAccount(process.env.ORACLE_PRIVATE_KEY, {
   nonceManager,
 });
 const transport = http(
-  process.env.MONAD_RPC_URL || monadTestnet.rpcUrls.default.http[0],
+  process.env.MONAD_RPC_URL || chain.rpcUrls.default.http[0],
   { timeout: 5000, retryCount: 1 },
 );
-const wallet = createWalletClient({ account, chain: monadTestnet, transport });
+const wallet = createWalletClient({ account, chain, transport });
 const client = createPublicClient({
-  chain: monadTestnet,
+  chain,
   transport,
   pollingInterval: 200,
 });
+await assertRpcChain(client, chain.id);
+if (
+  config.mainnet &&
+  (!process.env.TRADERIFT_OPERATOR_SITE_URL ||
+    !process.env.TRADERIFT_OPERATOR_MAX_SPEND_MON)
+)
+  throw new Error(
+    'Mainnet requires an explicit site URL and operator gas spending cap.',
+  );
+if (
+  (
+    await client.readContract({
+      address: arena,
+      abi: arenaAbi,
+      functionName: 'oracle',
+    })
+  ).toLowerCase() !== account.address.toLowerCase()
+)
+  throw new Error('This wallet is not the configured arena oracle.');
 const products = { BTC: 'BTC-USD', ETH: 'ETH-USD', MON: 'MON-USD' };
 const active = new Map();
 const quotes = new Map();
@@ -134,7 +167,9 @@ async function price(market) {
     `https://api.exchange.coinbase.com/products/${products[market]}/ticker`,
     {
       cache: 'no-store',
-      headers: { 'User-Agent': 'TradeRift testnet operator' },
+      headers: {
+        'User-Agent': `TradeRift ${config.mainnet ? 'mainnet' : 'testnet'} operator`,
+      },
       signal: AbortSignal.timeout(1500),
     },
   );
@@ -203,7 +238,7 @@ async function requestApi(method, data) {
   const at = Math.floor(Date.now() / 1000);
   const body = JSON.stringify(data);
   const signature = await account.signMessage({
-    message: operatorMessage(arena, method, at, body),
+    message: operatorMessage(arena, method, at, body, chain.id),
   });
   const response = await fetch(requestUrl, {
     method,

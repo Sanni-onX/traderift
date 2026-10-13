@@ -4,6 +4,7 @@ import { useState } from 'react';
 import Battlefield from '@/app/battlefield';
 import { EMPTY_STATS } from '@/lib/combat';
 import { formatPrice, isMarket } from '@/lib/markets';
+import { networkConfig } from '@/lib/onchain';
 
 type ArenaVisualRound = {
   market: string;
@@ -57,7 +58,7 @@ export default function OnchainArena({ round, now, decimals }: {
         <div className="chain-arena-hud">
           <span><b className="long">{combat.longAlive}</b> LONG</span>
           <span className="chain-arena-center">
-            <strong>{round.market} / MONAD TESTNET</strong>
+            <strong>{round.market} / {networkConfig.label}</strong>
             <small>{round.cancelled ? 'ROUND CANCELLED' : stale ? 'PRICE MARK STALE' :
               !round.openPrice ? 'AWAITING OPEN MARK' : round.closePrice ? 'SETTLED ONCHAIN' :
               now < round.opensAt ? `DEPLOYMENT ${Math.max(0, round.opensAt - now)}s` :

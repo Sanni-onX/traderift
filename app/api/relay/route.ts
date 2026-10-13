@@ -8,20 +8,26 @@ import {
   type Hex,
 } from 'viem';
 import { nonceManager, privateKeyToAccount } from 'viem/accounts';
-import { monadTestnet } from 'viem/chains';
-import { arenaAbi, arenaAddress, publicClient } from '@/lib/onchain';
+import {
+  arenaAbi,
+  arenaAddress,
+  publicClient,
+  arenaChain,
+  onchainConfigured,
+} from '@/lib/onchain';
+import { assertRpcChain } from '@/lib/network-config.mjs';
 import { isMarket } from '@/lib/markets';
 
 export async function GET() {
   return NextResponse.json(
-    { ready: Boolean(process.env.TRADERIFT_RELAYER_KEY && arenaAddress) },
+    { ready: Boolean(process.env.TRADERIFT_RELAYER_KEY && onchainConfigured) },
     { headers: { 'Cache-Control': 'no-store' } },
   );
 }
 
 export async function POST(request: NextRequest) {
   const key = process.env.TRADERIFT_RELAYER_KEY as Hex | undefined;
-  if (!key || !arenaAddress)
+  if (!key || !onchainConfigured)
     return NextResponse.json(
       { error: 'Relayer is not configured.' },
       { status: 503 },
@@ -41,11 +47,13 @@ export async function POST(request: NextRequest) {
     const account = privateKeyToAccount(key, { nonceManager });
     const wallet = createWalletClient({
       account,
-      chain: monadTestnet,
+      chain: arenaChain,
       transport: http(
-        process.env.MONAD_RPC_URL || monadTestnet.rpcUrls.default.http[0],
+        process.env.MONAD_RPC_URL || arenaChain.rpcUrls.default.http[0],
       ),
     });
+    await assertRpcChain(wallet, arenaChain.id);
+    await assertRpcChain(publicClient, arenaChain.id);
     let hash: Hex;
     if (data.action === 'enterMarket') {
       const opensAt = Number(data.opensAt);
@@ -95,12 +103,7 @@ export async function POST(request: NextRequest) {
       hash = await wallet.writeContract(tx);
     } else if (data.action === 'retreat') {
       const roundId = BigInt(data.roundId as string);
-      const args = [
-        player,
-        roundId,
-        nonce,
-        signature,
-      ] as const;
+      const args = [player, roundId, nonce, signature] as const;
       const deadline = Date.now() + 6_000;
       for (;;) {
         const round = await publicClient.readContract({
@@ -112,13 +115,19 @@ export async function POST(request: NextRequest) {
         const now = Math.floor(Date.now() / 1000);
         if (!round[3] || round[4] || round[7] || now >= Number(round[2]) - 1)
           return NextResponse.json(
-            { error: 'The battle ended before retreat could be confirmed. Claim the final payout instead.' },
+            {
+              error:
+                'The battle ended before retreat could be confirmed. Claim the final payout instead.',
+            },
             { status: 409 },
           );
         if (Number(round[6]) >= now - 1) break;
         if (Date.now() >= deadline)
           return NextResponse.json(
-            { error: 'No fresh operator mark arrived. Retreat was not sent; try again during this battle.' },
+            {
+              error:
+                'No fresh operator mark arrived. Retreat was not sent; try again during this battle.',
+            },
             { status: 503 },
           );
         await new Promise((resolve) => setTimeout(resolve, 500));

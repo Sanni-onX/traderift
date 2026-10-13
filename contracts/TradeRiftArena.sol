@@ -91,7 +91,7 @@ contract TradeRiftArena is ReentrancyGuard, EIP712 {
         oracle = oracle_;
     }
 
-    function setOracle(address next) external onlyOwner {
+    function setOracle(address next) external virtual onlyOwner {
         if (next == address(0)) revert InvalidInput();
         oracle = next;
     }
@@ -183,7 +183,7 @@ contract TradeRiftArena is ReentrancyGuard, EIP712 {
         _enter(roundId, player, isLong, amount);
     }
 
-    function _enter(uint256 roundId, address player, bool isLong, uint256 amount) private {
+    function _enter(uint256 roundId, address player, bool isLong, uint256 amount) internal virtual {
         Round storage round = rounds[roundId];
         if (round.opensAt == 0 || block.timestamp >= round.opensAt || round.cancelled) revert InvalidPhase();
         if (amount == 0 || amount > type(uint128).max || positions[roundId][player].margin != 0) revert InvalidInput();

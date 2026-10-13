@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Coins, Shield, Wallet, X } from 'lucide-react';
 import type { useChainArena } from '@/lib/use-chain-arena';
 import { LegacyVault } from './legacy-vault';
+import { networkConfig } from '@/lib/onchain';
 
 type WalletView = Pick<
   ReturnType<typeof useChainArena>,
@@ -64,7 +65,7 @@ export function WalletPanel({
       >
         <X size={20} />
       </button>
-      <div className="eyebrow">MONAD TESTNET</div>
+      <div className="eyebrow">{networkConfig.label}</div>
       <h2 id="wallet-title">Your war chest</h2>
       <div className="wallet-address">
         <Wallet size={17} />
@@ -87,14 +88,20 @@ export function WalletPanel({
         </h3>
         <div className="wallet-balances">
           <span>
-            Vault <b>{chain.credits.toFixed(2)} tUSD</b>
+            Vault{' '}
+            <b>
+              {chain.credits.toFixed(2)} {networkConfig.tokenSymbol}
+            </b>
           </span>
           <span>
-            Wallet <b>{chain.balance.toFixed(2)} tUSD</b>
+            Wallet{' '}
+            <b>
+              {chain.balance.toFixed(2)} {networkConfig.tokenSymbol}
+            </b>
           </span>
         </div>
         <label className="field-label" htmlFor="fund-amount">
-          Amount (tUSD)
+          Amount ({networkConfig.tokenSymbol})
         </label>
         <input
           id="fund-amount"
@@ -123,7 +130,7 @@ export function WalletPanel({
           >
             Withdraw
           </button>
-          {process.env.NEXT_PUBLIC_TRADERIFT_FAUCET !== 'false' && (
+          {networkConfig.faucetEnabled && (
             <button
               disabled={blocked}
               onClick={() => void chain.run('Test token mint', chain.mint)}
@@ -142,7 +149,8 @@ export function WalletPanel({
           <span>
             Per-round cap{' '}
             <b>
-              {chain.sessionReady ? chain.sessionCap.toFixed(2) : stake} tUSD
+              {chain.sessionReady ? chain.sessionCap.toFixed(2) : stake}{' '}
+              {networkConfig.tokenSymbol}
             </b>
           </span>
           <span>
@@ -150,14 +158,19 @@ export function WalletPanel({
             <b>
               {chain.sessionReady
                 ? chain.sessionBudget.toFixed(2)
-                : (Number(stake) * 90).toFixed(2)}{' '}
-              tUSD
+                : (networkConfig.mainnet
+                    ? Math.min(chain.credits, Number(stake) * 90)
+                    : Number(stake) * 90
+                  ).toFixed(2)}{' '}
+              {networkConfig.tokenSymbol}
             </b>
           </span>
         </div>
         <small className="wallet-warning">
           One-hour authorization. Session key survives reloads in this tab.
-          Testnet funds only.
+          {networkConfig.mainnet
+            ? 'This session can spend real USDC up to its remaining budget.'
+            : 'Testnet funds only.'}
         </small>
         {!chain.relayReady && (
           <p className="validation">
@@ -184,7 +197,7 @@ export function WalletPanel({
           </button>
         </div>
       </section>
-      <LegacyVault address={chain.address} />
+      {!networkConfig.mainnet && <LegacyVault address={chain.address} />}
       <p role="status" className="wallet-warning">
         {chain.message ||
           chain.error ||

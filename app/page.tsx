@@ -34,6 +34,7 @@ import {
   projectBattle,
 } from '@/lib/chain-battle';
 import { WalletPanel } from './wallet-panel';
+import { networkConfig, onchainConfigured } from '@/lib/onchain';
 import { EMPTY_STATS, type CombatStats } from '@/lib/combat';
 import {
   advance,
@@ -658,7 +659,7 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
                 : 'BATTLE LIVE'}
           </span>
           <span className="demo-tag">
-            <span /> {practice ? 'PAPER TRADING' : 'MONAD TESTNET'}
+            <span /> {practice ? 'PAPER TRADING' : networkConfig.label}
           </span>
           <span className="balance">
             {money(equity)} <small>equity</small>
@@ -975,12 +976,12 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
                   <Shield size={14} />{' '}
                   {chain.sessionReady ? 'ONE-TAP SESSION' : 'SESSION REQUIRED'}
                 </span>
-                <strong>{money(cash)} tUSD available</strong>
+                <strong>{money(cash)} {networkConfig.tokenSymbol} available</strong>
                 <button onClick={() => setWalletOpen(true)}>
                   Manage funds & session
                 </button>
                 <small>
-                  {chain.error ||
+                  {(!onchainConfigured ? 'Mainnet arena deployment is pending.' : undefined) || chain.error ||
                     (!chain.operatorOnline
                       ? chain.operatorReason
                       : undefined) ||
@@ -1024,14 +1025,14 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
               </button>
             </div>
             <label className="field-label" htmlFor="amount">
-              Deployment <span>1 {practice ? 'USD' : 'tUSD'} = 1 soldier</span>
+              Deployment <span>1 {practice ? 'USD' : networkConfig.tokenSymbol} = 1 soldier</span>
             </label>
             <div className="amount-field">
               <span>$</span>
               <input
                 id="amount"
                 aria-label={
-                  practice ? 'Deployment amount in demo USD' : 'Stake in tUSD'
+                  practice ? 'Deployment amount in demo USD' : `Stake in ${networkConfig.tokenSymbol}`
                 }
                 type="number"
                 min="1"
@@ -1041,7 +1042,7 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
                 disabled={!!position || !entryOpen}
                 onChange={(e) => setAmount(e.target.value)}
               />
-              <span>{practice ? 'USD' : 'tUSD'}</span>
+              <span>{practice ? 'USD' : networkConfig.tokenSymbol}</span>
             </div>
             <div className="presets">
               {[10, 25, 50, 100].map((n) => (
@@ -1141,7 +1142,7 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
             )}
             <p className="demo-note">
               {live ? 'Live Coinbase prices' : 'Practice prices'} <span />
-              {practice ? 'Simulated orders' : 'Monad testnet settlement'}
+              {practice ? 'Simulated orders' : `${networkConfig.mainnet ? 'Monad mainnet' : 'Monad testnet'} settlement`}
             </p>
           </div>
           <div className="position-section">
