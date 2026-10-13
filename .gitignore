@@ -44,3 +44,6 @@ next-env.d.ts
 /npm-cache/
 *.tsbuildinfo
 /.sites-source.git/
+
+# Reconstructed without quality loss by scripts/assemble-submission-media.mjs
+/public/submission/technical-motion-v3-desktop.mp4

@@ -1,0 +1,47 @@
+{
+  "assets": [
+    {
+      "name": "technical-motion-v3-desktop.mp4",
+      "bytes": 56283631,
+      "sha256": "13faa5e347d80ea6f2b922a60cc95436744a8433f31078e7e54e7b767904b719",
+      "parts": [
+        {
+          "name": "technical-motion-v3-desktop.mp4.001",
+          "sha256": "0bbdfd22fa5dc9c946b34d6f22496e2a0747351f74678b55e97deb0aba40b30d"
+        },
+        {
+          "name": "technical-motion-v3-desktop.mp4.002",
+          "sha256": "10f60f3229098541ee6cde6f07f01c3e0c9a9bd14c072798755b0e27e6ab737f"
+        },
+        {
+          "name": "technical-motion-v3-desktop.mp4.003",
+          "sha256": "e3f43fc9f502b1ec2c67de228c349f92e150006a1f7b2b41d297966b92869126"
+        },
+        {
+          "name": "technical-motion-v3-desktop.mp4.004",
+          "sha256": "bb0fa40f8fbf59dee9949ff2cfc7bfad8e8099600da677ac5ec4c4a91a5c585a"
+        },
+        {
+          "name": "technical-motion-v3-desktop.mp4.005",
+          "sha256": "084040f1c3031a11759574ad375a1f715419737cd5188f3929f6ae74c5624d32"
+        },
+        {
+          "name": "technical-motion-v3-desktop.mp4.006",
+          "sha256": "1c3a399328383201a52bbe64e37a0de5d7942a48a12e10407953188f611eaf07"
+        },
+        {
+          "name": "technical-motion-v3-desktop.mp4.007",
+          "sha256": "6184ea276227998562799933d3ecbe9247dabb08d956aaa6717f5336eab69b88"
+        },
+        {
+          "name": "technical-motion-v3-desktop.mp4.008",
+          "sha256": "99c314f7bbe0eb36a952c5639393bd78ee1e9a61a45ff711c3af16f5572c8055"
+        },
+        {
+          "name": "technical-motion-v3-desktop.mp4.009",
+          "sha256": "63d27f4ef0a948673ef71127ac333dd3a9be85ef2a2542b3afe54dc57f4c2836"
+        }
+      ]
+    }
+  ]
+}

@@ -1,5 +1,9 @@
 # TradeRift Motion Studio
 
+## Published Media Packaging
+
+The 54 MB technical desktop export is stored losslessly in `media/submission/` as six-megabyte parts to avoid upload timeouts on this connection. From the repository root, run `node scripts/assemble-submission-media.mjs` to reconstruct it in `public/submission/`. The Railway build runs this automatically. Every part and the complete MP4 are SHA-256 verified before the file is used. The original MP4 bytes, resolution, audio and quality are unchanged.
+
 Frame-driven Remotion source for the 40-second product pitch and 64-second technical walkthrough. Desktop: 1920 x 1080. Portrait: 1080 x 1920. Both run at 30 fps. The first frame is a finished cover.
 
 ## Render

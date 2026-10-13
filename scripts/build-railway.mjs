@@ -1,3 +1,4 @@
+import './assemble-submission-media.mjs';
 import { spawnSync } from 'node:child_process';
 
 const result = spawnSync(
