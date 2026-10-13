@@ -47,3 +47,5 @@ next-env.d.ts
 
 # Reconstructed without quality loss by scripts/assemble-submission-media.mjs
 /public/submission/technical-motion-v3-desktop.mp4
+/public/submission/pitch-motion-v3-portrait.mp4
+/public/submission/technical-motion-v3-portrait.mp4
