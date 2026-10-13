@@ -1,0 +1,6 @@
+node_modules/
+renders/
+public/battle.mp4
+public/lobby.png
+public/*-score.wav
+.cache/

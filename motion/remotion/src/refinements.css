@@ -1,0 +1,79 @@
+button {
+  position: relative;
+}
+.wallet-modal .feedback {
+  padding: 7px 10px;
+  background: #1b2b2166;
+  border-left: 2px solid #526457;
+  font-size: 12px;
+  min-height: 30px;
+}
+.wallet-modal .return {
+  margin-top: 8px;
+}
+.browser .wallet-modal {
+  width: 520px;
+  padding: 24px 28px;
+}
+.browser .wallet-modal h2 {
+  font-size: 32px;
+}
+.browser .wallet-modal .wallet-buttons button {
+  font-size: 13px;
+}
+.browser .wallet-modal .muted {
+  font-size: 13px;
+}
+.browser .wallet-modal .balance-row b {
+  font-size: 16px;
+}
+.browser .wallet-modal .address {
+  font-size: 11px;
+}
+.browser .wallet-modal .wallet-buttons {
+  gap: 6px;
+}
+.browser .wallet-modal section {
+  padding: 14px 0;
+}
+.product nav {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  align-items: center;
+}
+.vertical .caption > p {
+  font-size: 33px;
+  max-width: 915px;
+}
+.vertical .feature-badge {
+  font-size: 21px;
+}
+.editorial-values {
+  display: flex;
+  gap: 30px;
+  margin-top: 26px;
+  border-top: 1px solid #364139;
+  padding-top: 20px;
+}
+.editorial-values small {
+  display: block;
+  color: #8b998e;
+  font-size: 13px;
+  margin-bottom: 8px;
+}
+.editorial-values strong {
+  font-size: 31px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.editorial-values em {
+  font-size: 13px;
+  font-style: normal;
+  margin-left: 7px;
+  color: #8b998e;
+}
+.architecture {
+  margin-top: 20px;
+  font-size: 15px;
+  line-height: 2;
+}

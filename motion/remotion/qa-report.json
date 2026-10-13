@@ -1,0 +1,51 @@
+{
+  "checkedAt": "2026-10-13T08:14:32.458Z",
+  "sceneFramesReviewed": 32,
+  "barAlignment": "passed",
+  "outputs": [
+    {
+      "id": "pitch-desktop",
+      "width": 1920,
+      "height": 1080,
+      "fps": "30/1",
+      "seconds": 40,
+      "megabytes": 37.32,
+      "audio": "original stereo AAC",
+      "events": 13,
+      "decode": "passed"
+    },
+    {
+      "id": "pitch-portrait",
+      "width": 1080,
+      "height": 1920,
+      "fps": "30/1",
+      "seconds": 40,
+      "megabytes": 20.54,
+      "audio": "original stereo AAC",
+      "events": 13,
+      "decode": "passed"
+    },
+    {
+      "id": "technical-desktop",
+      "width": 1920,
+      "height": 1080,
+      "fps": "30/1",
+      "seconds": 64,
+      "megabytes": 53.68,
+      "audio": "original stereo AAC",
+      "events": 17,
+      "decode": "passed"
+    },
+    {
+      "id": "technical-portrait",
+      "width": 1080,
+      "height": 1920,
+      "fps": "30/1",
+      "seconds": 64,
+      "megabytes": 29.63,
+      "audio": "original stereo AAC",
+      "events": 17,
+      "decode": "passed"
+    }
+  ]
+}

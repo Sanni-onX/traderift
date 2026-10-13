@@ -1,0 +1,20 @@
+{
+  "name": "traderift-motion-studio",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "audio": "node scripts/audio.mjs",
+    "review": "node scripts/render.mjs review",
+    "battle": "node scripts/render.mjs battle",
+    "render": "node scripts/render.mjs all"
+  },
+  "dependencies": {
+    "@remotion/bundler": "4.0.535",
+    "@remotion/renderer": "4.0.535",
+    "remotion": "4.0.535",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "three": "0.186.0",
+    "lucide-react": "1.31.0"
+  }
+}
