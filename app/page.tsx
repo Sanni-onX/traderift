@@ -34,6 +34,7 @@ import {
   projectBattle,
 } from '@/lib/chain-battle';
 import { WalletPanel } from './wallet-panel';
+import { MainnetSwitch, testnetUrl } from './mainnet-switch';
 import { networkConfig, onchainConfigured } from '@/lib/onchain';
 import { EMPTY_STATS, type CombatStats } from '@/lib/combat';
 import {
@@ -618,12 +619,13 @@ export function BattlefieldGame({ practice }: { practice: boolean }) {
           TRADE<span>RIFT</span>
         </a>
         <div className="battle-mode" role="group" aria-label="Game mode">
-          <a href="/" aria-current={!practice ? 'page' : undefined}>
-            <Swords size={13} /> Monad
+          <a href={testnetUrl} aria-current={!practice && !networkConfig.mainnet ? 'page' : undefined}>
+            <Swords size={13} /> Testnet
           </a>
           <a href="/practice" aria-current={practice ? 'page' : undefined}>
             <Flag size={13} /> Practice
           </a>
+          <MainnetSwitch practice={practice} />
         </div>
         <nav aria-label="Main navigation">
           <button

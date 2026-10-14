@@ -1,6 +1,6 @@
 # TradeRift mainnet preparation
 
-Reviewed 2026-10-13. User selected real USDC stakes and payouts. Changes stay on the local `mainnet-usdc-preparation` branch; do not push or update Railway yet.
+Updated 2026-10-14. User selected real USDC stakes and payouts and authorized publishing the preparation with Mainnet locked until the payout reserve is funded. Testnet remains the active deployment.
 
 ## Confirmed network and collateral
 
@@ -58,12 +58,27 @@ For unsigned deployment preparation, supply public addresses and USDC-denominate
 npm.cmd run contracts:prepare:mainnet -- --owner <PUBLIC_OWNER> --oracle <PUBLIC_ORACLE> --deployer <PUBLIC_DEPLOYER> --max-stake <USDC_LIMIT> --max-reserved <USDC_LIMIT>
 ```
 
-Current status: local preparation, not deployed, not independently audited, not approved for unrestricted real-fund play. No mainnet transaction has been sent and no changes have been pushed.
+Current status: mainnet preparation integrated behind a funding lock. No mainnet contract has been deployed and no mainnet transaction has been sent. Security and economic review remain required before real-fund launch.
+
+## Funding Lock And Activation
+
+- Testnet and Practice stay playable. Selecting Mainnet checks `/api/mainnet/status` and opens a funding notice while unavailable. It does not switch the wallet or discard the current game.
+- `TRADERIFT_MAINNET_ENABLED` is server-only and defaults to disabled. Publishing this code does not enable mainnet.
+- Before enabling mainnet, finish release review, deploy/verify the arena paused, configure the dedicated mainnet app/operator and gas wallets, and transfer the agreed USDC reserve directly to the arena.
+- Configure `NEXT_PUBLIC_TRADERIFT_NETWORK=mainnet`, the native USDC token, the new arena address, and mainnet RPCs on the dedicated mainnet deployment. Keep its database separate from Testnet. The existing app supports these settings without another game rewrite.
+- Configure `TRADERIFT_MAINNET_ARENA` consistently and optionally set `TRADERIFT_MAINNET_MIN_RESERVE_USDC` to the agreed reserve floor. The readiness check always requires free reserve of at least 0.97 times the maximum allowed stake, even if the configured floor is zero.
+- Owner unpauses the funded contract only after review. Explicitly set `TRADERIFT_MAINNET_ENABLED=true` on the mainnet deployment and on the Testnet deployment that links to it. Set `TRADERIFT_MAINNET_URL` on Testnet to the separate HTTPS mainnet app URL. Until all conditions are met, the Mainnet option stays locked.
+- Readiness checks chain 143, native USDC collateral, fresh blocks, stake/exposure settings, free reserve and contract pause state. Missing config, RPC errors, paused entries or insufficient reserve all keep mainnet blocked.
+- The wallet blocks mainnet deposits/session setup, the relayer blocks new entries and the operator request endpoint rejects new player intents while locked. The mainnet contract also refuses player deposits while paused or without backing for its maximum stake. Its entry reserve checks remain authoritative.
+- Withdrawals, payout/refund claims, session revocation and retreat of existing positions are not disabled by the app's entry lock. There are no existing mainnet positions today.
+- Funding never silently enables the game. Activation requires the explicit server setting and owner unpause. No mainnet keys, reserve funds or gas are needed to publish the locked integration.
 
 ## Verification
 
-- 13 contract tests passed, including four mainnet hardening tests.
-- Five network configuration tests and all 41 existing game tests passed.
+- 14 contract tests passed, including mainnet pause, deposit funding, stake/exposure caps and ownership tests.
+- 13 network/readiness tests and all 41 existing game tests passed (68 total).
 - TypeScript check and local mainnet Railway production build passed.
 - Read-only mainnet check verified chain 143, native USDC code and six decimals at block 113084569 on 2026-10-13.
-- Local preview at http://localhost:3011 uses USDC labels, blocks the test-token setup page, hides the faucet and legacy testnet vault, and reports the relayer unavailable until configured.
+- Desktop (1440px) and mobile (390px) funding notices were inspected for fit. The Mainnet button opens a notice without navigating or switching the wallet.
+- Local mainnet HTTP checks confirmed `ready: false` / `unfunded` and HTTP 503 rejection for both relayer entry actions and player round requests.
+- The mainnet preview uses USDC labels, blocks the test-token setup page and hides the faucet and legacy testnet vault.

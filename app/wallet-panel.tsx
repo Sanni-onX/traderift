@@ -4,6 +4,7 @@ import { Coins, Shield, Wallet, X } from 'lucide-react';
 import type { useChainArena } from '@/lib/use-chain-arena';
 import { LegacyVault } from './legacy-vault';
 import { networkConfig } from '@/lib/onchain';
+import { MAINNET_UNFUNDED_MESSAGE } from '@/lib/mainnet-readiness.mjs';
 
 type WalletView = Pick<
   ReturnType<typeof useChainArena>,
@@ -41,6 +42,31 @@ export function WalletPanel({
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [amount, setAmount] = useState('100');
+  const [mainnetStatus, setMainnetStatus] = useState({
+    ready: !networkConfig.mainnet,
+    message: MAINNET_UNFUNDED_MESSAGE,
+  });
+  useEffect(() => {
+    if (!networkConfig.mainnet) return;
+    const controller = new AbortController();
+    void fetch('/api/mainnet/status', {
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        const status = (await response.json()) as {
+          ready?: boolean;
+          message?: string;
+        };
+        if (!controller.signal.aborted)
+          setMainnetStatus({
+            ready: response.ok && status.ready === true,
+            message: status.message || MAINNET_UNFUNDED_MESSAGE,
+          });
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
   useEffect(() => {
     const focus = document.activeElement as HTMLElement | null;
     dialog.current?.showModal();
@@ -67,6 +93,11 @@ export function WalletPanel({
       </button>
       <div className="eyebrow">{networkConfig.label}</div>
       <h2 id="wallet-title">Your war chest</h2>
+      {networkConfig.mainnet && !mainnetStatus.ready && (
+        <p role="status" className="validation">
+          {mainnetStatus.message}
+        </p>
+      )}
       <div className="wallet-address">
         <Wallet size={17} />
         <span>{chain.address ?? 'Wallet not connected'}</span>
@@ -113,7 +144,7 @@ export function WalletPanel({
         />
         <div className="wallet-actions">
           <button
-            disabled={blocked}
+            disabled={blocked || !mainnetStatus.ready}
             onClick={() =>
               void chain.run('Vault & one-tap setup', () =>
                 chain.fundAndAuthorize(amount, stake),
@@ -180,7 +211,7 @@ export function WalletPanel({
         )}
         <div className="wallet-actions">
           <button
-            disabled={blocked || !chain.relayReady}
+            disabled={blocked || !chain.relayReady || !mainnetStatus.ready}
             onClick={() =>
               void chain.run('Session authorization', () =>
                 chain.authorize(stake),

@@ -53,6 +53,20 @@ const sessionStorageKey = (player: Address) =>
 const claimStorageKey = (player: Address) =>
   `traderift-claims-${arenaChain.id}-${arenaAddress.toLowerCase()}-${player.toLowerCase()}`;
 
+async function requireMainnetReady() {
+  if (!networkConfig.mainnet) return;
+  const response = await fetch('/api/mainnet/status', { cache: 'no-store' });
+  const status = (await response.json()) as {
+    ready?: boolean;
+    message?: string;
+  };
+  if (!response.ok || status.ready !== true)
+    throw new Error(
+      status.message ||
+        'Mainnet funding could not be verified. Bets and deposits remain unavailable.',
+    );
+}
+
 export function useChainArena(enabled: boolean, market: Market) {
   enabled = enabled && onchainConfigured;
   const [address, setAddress] = useState<Address>();
@@ -379,6 +393,17 @@ export function useChainArena(enabled: boolean, market: Market) {
   ) {
     if (!address || !window.ethereum)
       throw new Error('Connect your wallet first.');
+    if (
+      [
+        'approve',
+        'deposit',
+        'authorizeSession',
+        'enter',
+        'enterWithSession',
+        'enterMarketWithSession',
+      ].includes(functionName)
+    )
+      await requireMainnetReady();
     await assertRpcChain(publicClient, arenaChain.id);
     if (
       (await window.ethereum.request({ method: 'eth_chainId' })) !==
@@ -442,6 +467,7 @@ export function useChainArena(enabled: boolean, market: Market) {
     return value;
   };
   async function fund(amount: string) {
+    await requireMainnetReady();
     const value = units(amount);
     if (!address) throw new Error('Connect first.');
     const allowance = await publicClient.readContract({
@@ -455,6 +481,7 @@ export function useChainArena(enabled: boolean, market: Market) {
     await send(arenaAddress!, arenaAbi, 'deposit', [value]);
   }
   async function authorize(amount: string) {
+    await requireMainnetReady();
     if (!relayReady)
       throw new Error(
         'The gas relayer is not configured on this deployment. Direct wallet play is available.',
@@ -514,6 +541,7 @@ export function useChainArena(enabled: boolean, market: Market) {
     amount: string,
     opensAt?: number,
   ) {
+    if (action === 'enter') await requireMainnetReady();
     if (!address || (action === 'enter' && (stale || error)))
       throw new Error('Wait for fresh Monad state.');
     const time = Date.now() / 1000;

@@ -21,14 +21,29 @@ async function fixture() {
   await token.write.approve([arena.address, usd(100)], {
     account: alice.account,
   });
+  await arena.write.setEntriesPaused([false]);
   await arena.write.deposit([usd(100)], { account: alice.account });
+  await arena.write.setEntriesPaused([true]);
   const client = await viem.getPublicClient();
   const clock = await viem.getTestClient();
   const opensAt = (await client.getBlock()).timestamp + 100n;
   await arena.write.createRound([stringToHex('BTC', { size: 32 }), opensAt]);
   await arena.write.createRound([stringToHex('ETH', { size: 32 }), opensAt]);
-  return { arena, owner, oracle, alice, nextOwner, clock, opensAt };
+  return { arena, token, owner, oracle, alice, nextOwner, clock, opensAt };
 }
+
+test('mainnet refuses deposits while paused or without a payout reserve', async () => {
+  const { arena, token, owner } = await fixture();
+  await token.write.approve([arena.address, usd(100)]);
+  await assert.rejects(arena.write.deposit([usd(1)]));
+  await arena.write.withdrawReserve([usd(100)]);
+  await arena.write.setEntriesPaused([false]);
+  await assert.rejects(arena.write.deposit([usd(1)]));
+  assert.equal(await arena.read.credits([owner.account.address]), 0n);
+  await token.write.transfer([arena.address, usd(24.25)]);
+  await arena.write.deposit([usd(1)]);
+  assert.equal(await arena.read.credits([owner.account.address]), usd(1));
+});
 test('mainnet starts paused and withdrawals remain possible', async () => {
   const { arena, alice } = await fixture();
   assert.equal(await arena.read.entriesPaused(), true);

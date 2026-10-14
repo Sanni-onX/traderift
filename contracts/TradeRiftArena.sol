@@ -96,7 +96,7 @@ contract TradeRiftArena is ReentrancyGuard, EIP712 {
         oracle = next;
     }
 
-    function deposit(uint256 amount) external nonReentrant {
+    function deposit(uint256 amount) public virtual nonReentrant {
         if (amount == 0) revert InvalidInput();
         uint256 beforeBalance = token.balanceOf(address(this));
         token.safeTransferFrom(msg.sender, address(this), amount);

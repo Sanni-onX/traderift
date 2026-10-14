@@ -14,11 +14,27 @@ import {
   publicClient,
   arenaChain,
   onchainConfigured,
+  networkConfig,
 } from '@/lib/onchain';
+import { getMainnetStatus } from '@/lib/mainnet-status';
 import { assertRpcChain } from '@/lib/network-config.mjs';
 import { isMarket } from '@/lib/markets';
 
 export async function GET() {
+  if (networkConfig.mainnet) {
+    const status = await getMainnetStatus();
+    if (!status.ready)
+      return NextResponse.json(
+        {
+          ready: Boolean(
+            process.env.TRADERIFT_RELAYER_KEY && onchainConfigured,
+          ),
+          entriesReady: false,
+          reason: status.message,
+        },
+        { headers: { 'Cache-Control': 'no-store' } },
+      );
+  }
   return NextResponse.json(
     { ready: Boolean(process.env.TRADERIFT_RELAYER_KEY && onchainConfigured) },
     { headers: { 'Cache-Control': 'no-store' } },
@@ -26,6 +42,23 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  const data = (await request.json().catch(() => null)) as Record<
+    string,
+    unknown
+  > | null;
+  if (!data || typeof data !== 'object' || Array.isArray(data))
+    return NextResponse.json({ error: 'Invalid request.' }, { status: 400 });
+  if (
+    networkConfig.mainnet &&
+    (data.action === 'enter' || data.action === 'enterMarket')
+  ) {
+    const status = await getMainnetStatus();
+    if (!status.ready)
+      return NextResponse.json(
+        { error: status.message, code: status.code },
+        { status: 503 },
+      );
+  }
   const key = process.env.TRADERIFT_RELAYER_KEY as Hex | undefined;
   if (!key || !onchainConfigured)
     return NextResponse.json(
@@ -33,7 +66,6 @@ export async function POST(request: NextRequest) {
       { status: 503 },
     );
   try {
-    const data = (await request.json()) as Record<string, unknown>;
     if (
       !isAddress(data.player as string) ||
       typeof data.signature !== 'string' ||

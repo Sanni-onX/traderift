@@ -17,6 +17,7 @@ import {
   onchainConfigured,
 } from '@/lib/onchain';
 import { assertRpcChain } from '@/lib/network-config.mjs';
+import { getMainnetStatus } from '@/lib/mainnet-status';
 import { isMarket } from '@/lib/markets';
 import {
   operatorMessage,
@@ -79,6 +80,17 @@ async function operatorAuth(request: Request, body = '') {
 }
 export async function GET(request: Request) {
   try {
+    if (
+      networkConfig.mainnet &&
+      new URL(request.url).searchParams.has('status')
+    ) {
+      const status = await getMainnetStatus();
+      if (!status.ready)
+        return Response.json(
+          { online: false, ready: false, reason: status.message },
+          { headers },
+        );
+    }
     const db = await database();
     const now = Math.floor(Date.now() / 1000);
     if (new URL(request.url).searchParams.has('status')) {
@@ -143,6 +155,18 @@ export async function POST(request: Request) {
     const raw = await request.text();
     if (raw.length > 4096) throw new Error('Request too large.');
     const data = JSON.parse(raw);
+    if (
+      networkConfig.mainnet &&
+      data.action !== 'scheduled' &&
+      data.action !== 'claim'
+    ) {
+      const status = await getMainnetStatus();
+      if (!status.ready)
+        return Response.json(
+          { error: status.message, code: status.code },
+          { status: 503, headers },
+        );
+    }
     const db = await database();
     if (data.action === 'scheduled' || data.action === 'claim') {
       await operatorAuth(request, raw);

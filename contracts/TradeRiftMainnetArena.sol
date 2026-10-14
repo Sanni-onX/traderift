@@ -34,6 +34,12 @@ contract TradeRiftMainnetArena is TradeRiftArena {
         emit EntriesPauseChanged(paused);
     }
 
+    function deposit(uint256 amount) public override {
+        if (entriesPaused) revert EntriesPaused();
+        if (availableReserve() < uint256(maxStake) * (WIN_BPS - BPS) / BPS) revert InsufficientReserve();
+        super.deposit(amount);
+    }
+
     function transferOwnership(address next) external onlyOwner {
         if (next == address(0) || next == oracle) revert InvalidInput();
         pendingOwner = next;
